@@ -99,8 +99,17 @@ def main():
                          "SENSOR_CALIBRATION_CONFIRMED": "true",
                          "SENSOR_DISCONNECT_BIAS_CONFIRMED": "true",
                          "LINE_FOLLOW_STEER_TRIM": "0",
+<<<<<<< Updated upstream
                          # These tests apply CAL= themselves and check GO is blocked without it.
                          "LINE_USE_BENCH_CALIBRATION": "false"}
+=======
+                         "LINE_USE_BENCH_CALIBRATION": "false",
+                         "LINE_AUTO_RESUME": "false", "AUTO_START_ON_BOOT": "false"}
+        build(folder, {**sensor_config, "INVERT_LINE_SENSOR": "false",
+                       "LINE_USE_BENCH_CALIBRATION": "true", "DEBUG_LOG_INTERVAL_MS": "250",
+                       "SENSOR_ANALOG_THRESHOLDS": "{{2326,2322,572,2031,2343}}"})
+        subprocess.run([str(folder / "test"), "system-default-line"], check=True)
+>>>>>>> Stashed changes
         for name, changes in [
             ("analog", {}),
             ("digital", {"SENSOR_INPUT_MODE": "SensorInputMode::DIGITAL_DO",

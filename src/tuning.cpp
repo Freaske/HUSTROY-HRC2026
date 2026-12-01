@@ -105,7 +105,13 @@ void tuningInit() {
             calibration.floor[i] = SENSOR_ADC_MAX - calibration.floor[i];
         }
     }
+<<<<<<< Updated upstream
     calibrated = LINE_USE_BENCH_CALIBRATION && lineCalibrationValid(calibration, INVERT_LINE_SENSOR);
+=======
+    calibrated = SENSOR_INPUT_MODE == SensorInputMode::ANALOG_AO &&
+                 LINE_USE_BENCH_CALIBRATION && SENSOR_CALIBRATION_CONFIRMED &&
+                 lineCalibrationValid(calibration);
+>>>>>>> Stashed changes
     ++calibrationRevision;
 #ifdef ARDUINO_ARCH_ESP32
     Preferences flash;
@@ -117,6 +123,7 @@ void tuningInit() {
         }
     };
     SavedProfile saved{};
+<<<<<<< Updated upstream
     if (loadProfile(flash, NVS_KEY, saved)) {
         useCalibration(saved.cal, saved.hasCal);
         // Saved KP/KD/SPD... apply only while config.h defaults are unchanged since SAVE.
@@ -129,6 +136,20 @@ void tuningInit() {
             useCalibration(legacy.cal, legacy.hasCal);
             return;
         }
+=======
+    if (!flash.begin(NVS_NAMESPACE, true) || flash.getBytesLength(NVS_KEY) != sizeof(saved) ||
+        flash.getBytes(NVS_KEY, &saved, sizeof(saved)) != sizeof(saved)) return;
+    const auto& t = saved.tuning;
+    if (validGain(t.kp) && validGain(t.kd) && t.speed > 0 && t.speed <= MAX_SPEED &&
+        t.trim >= -MAX_TRIM && t.trim <= MAX_TRIM && t.limitMs >= 250 && t.limitMs <= LINE_FOLLOW_MAX_RUN_MS &&
+        t.pulseMs >= 100 && t.pulseMs <= MOTOR_TEST_TIMEOUT_MS && validFloors(t.start, t.sustain) &&
+        lineCalibrationValid(saved.cal) && saved.hasCal <= 1) {
+        parameters = t;
+        if (saved.hasCal == 1) {
+            calibration = saved.cal;
+            calibrated = true;
+        } else calibration.coordinates = saved.cal.coordinates;
+>>>>>>> Stashed changes
     }
 #endif
 }
@@ -142,9 +163,9 @@ bool tuningCommand(const char* command, bool running, char* reply, std::size_t s
     const auto respond = [reply, size](const char* message) { std::snprintf(reply, size, "%s", message); };
     if (std::strcmp(command, "GET") == 0) {
         const auto& t = parameters;
-        std::snprintf(reply, size, "KP=%.9g KI=0 KD=%.9g SPD=%d MAX=%d TRIM=%d LIMIT=%lu PULSE=%lu "
+        std::snprintf(reply, size, "KP=%.9g KI=%.9g KD=%.9g SPD=%d MAX=%d TRIM=%d LIMIT=%lu PULSE=%lu "
                       "FF=%d,%d,%d,%d/%d,%d,%d,%d",
-                      t.kp, t.kd, t.speed, MAX_SPEED, t.trim, t.limitMs, t.pulseMs,
+                      t.kp, PID_KI, t.kd, t.speed, MAX_SPEED, t.trim, t.limitMs, t.pulseMs,
                       t.start[0], t.start[1], t.start[2], t.start[3],
                       t.sustain[0], t.sustain[1], t.sustain[2], t.sustain[3]);
         return true;
@@ -187,14 +208,25 @@ bool tuningCommand(const char* command, bool running, char* reply, std::size_t s
         else { (kp ? parameters.kp : parameters.kd) = gain; respond("OK gain"); }
     } else if (cal) {
         auto c = calibration;
-        if (readList(input, c.white, SENSOR_ADC_MAX) && *input++ == '/' &&
-            readList(input, c.black, SENSOR_ADC_MAX) && *input++ == '/' &&
-            readList(input, c.floor, SENSOR_ADC_MAX) && !*input && lineCalibrationValid(c, INVERT_LINE_SENSOR)) {
+        bool valid = readList(input, c.white, SENSOR_ADC_MAX) && *input++ == '/' &&
+                     readList(input, c.black, SENSOR_ADC_MAX);
+        if (valid && *input == '/') {
+            ++input;
+            valid = readList(input, c.floor, SENSOR_ADC_MAX);
+        } else if (valid) {
+            for (std::size_t i = 0; i < SENSOR_COUNT; ++i) {
+                c.floor[i] = c.white[i] + (c.black[i] - c.white[i]) / 8;
+            }
+        }
+        if (valid && !*input && lineCalibrationValid(c)) {
             calibration = c;
             calibrated = true;
             ++calibrationRevision;
             respond("OK CAL applied");
-        } else respond("ERR CAL needs valid white/black/floor ADC tuples");
+        } else {
+            std::snprintf(reply, size, "ERR CAL use WHITE/BLACK[/FLOOR], contrast >=%d ADC per eye and FLOOR near WHITE",
+                          LINE_MIN_CONTRAST_ADC);
+        }
     } else if (coords) {
         auto c = calibration;
         bool valid = true;
@@ -205,7 +237,7 @@ bool tuningCommand(const char* command, bool running, char* reply, std::size_t s
             valid = end != input && errno != ERANGE && (i + 1 == SENSOR_COUNT ? !*end : *end == ',');
             input = valid && *end ? end + 1 : end;
         }
-        if (valid && lineCalibrationValid(c, INVERT_LINE_SENSOR)) { calibration = c; ++calibrationRevision; respond("OK X applied"); }
+        if (valid && lineCalibrationValid(c)) { calibration = c; ++calibrationRevision; respond("OK X applied"); }
         else respond("ERR X needs 5 increasing coordinates with both sides of zero");
     } else if (ff) {
         auto t = parameters;

@@ -150,6 +150,7 @@ int main(int argc, char** argv) {
 
     if (!MOTOR_HARDWARE_ENABLED) {
         assert(!motorIsReady() && attachCalls == 0 && writeCalls == 0);
+        send("MODE MOTOR_TEST\n");
         send("ARM\nLEFT 30\nRIGHT -30\nBOTH 50\nSET 30 -30\nDISARM\nSTOP\nHELP\nSTATUS\n");
         assert(!modesStatus().armed);
         assert(!modesStatus().running);
@@ -170,6 +171,7 @@ int main(int argc, char** argv) {
     } else {
         assert(motorIsReady());
         expectStopped();
+        send("MODE MOTOR_TEST\n");
         if (scenario == "driver") {
             setMotorSpeeds(INT_MAX, INT_MIN);
             expectSpeeds(MAX_SPEED, -MAX_SPEED);

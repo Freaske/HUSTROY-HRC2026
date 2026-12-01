@@ -1,7 +1,7 @@
 // =============================================================================
 // modes.h — Bộ quản lý chế độ của robot (cài đặt ở modes.cpp).
-// 3 chế độ: MOTOR_TEST (thử motor bằng lệnh), SENSOR_TEST (chỉ in cảm biến),
-// LINE_FOLLOW (dò line bằng PID). Motor chỉ chạy khi đã ARM.
+// LINE_FOLLOW là chế độ mặc định. MOTOR_TEST, SENSOR_TEST và RIGHT_LINE
+// phục vụ kiểm tra. Motor chỉ chạy khi đã ARM.
 // =============================================================================
 #pragma once
 #include "sensors.h"

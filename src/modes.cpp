@@ -2,9 +2,14 @@
 // modes.cpp — "Bộ não" của robot: quản lý chế độ, an toàn và vòng điều khiển.
 // - Nhận lệnh qua Serial (HELP, STATUS, ARM, RUN, STOP, DISARM, !, MODE ...,
 //   LEFT/RIGHT/BOTH/SET n) và nút chọn chế độ (nếu bật).
+<<<<<<< Updated upstream
 // - LINE_FOLLOW chạy mỗi LINE_PERIOD_US (10 ms): đọc cảm biến -> observeLine
 //   -> LineFollower (PD V5) -> setMotorSpeeds() cho driver TB6612. Mất line quá
 //   300 ms, giao lộ/mơ hồ kéo dài, lỗi cảm biến hoặc hết LIMIT -> dừng + DISARM.
+=======
+// - Mỗi CONTROL_PERIOD_MS: đọc cảm biến; ở LINE_FOLLOW thì tính PID và đặt
+//   tốc độ motor. Mất line -> tìm vạch có giới hạn, hoặc chờ nếu LINE_AUTO_RESUME.
+>>>>>>> Stashed changes
 // - Các khóa an toàn: phải ARM mới chạy, timeout thử motor, chặn khi vòng điều
 //   khiển bị trễ, lỗi cảm biến/motor -> dừng và DISARM.
 // - Nút BOOT (GPIO0): nhấn-thả khi đang dừng -> LINE_FOLLOW + ARM + đếm ngược
@@ -109,8 +114,8 @@ struct RunStats {
             lastOutput.left >= 0 && lastOutput.right >= 0) blindForward += dt;
     }
 
-    void record(const LineObservation& line, const FollowOutput& output, const SensorFrame& raw) {
-        const bool bitsZero = raw.rawAvailable && raw.activeCount == 0;
+    void record(const LineObservation& line, const FollowOutput& output) {
+        const bool bitsZero = line.reading != LineReading::Invalid && line.blackCount == 0;
         if (bitsZero && !binaryZero) ++binaryZeroEpisodes;
         binaryZero = bitsZero;
         const bool noSignal = line.reading == LineReading::Missing;
@@ -307,14 +312,15 @@ void printHelp() {
     logLine("MODE MOTOR_TEST | MODE SENSOR_TEST | MODE LINE_FOLLOW | MODE RIGHT_LINE");
     logLine("MOTOR_TEST: ARM, then LEFT n | RIGHT n | BOTH n | SET left right");
     logLine("Signed duty: positive=forward, negative=reverse, zero=coast. LEFT/RIGHT stop the other wheel.");
-    logLine("LINE_FOLLOW: CAL=white/black/floor, center line, ARM, then GO. Mode changes DISARM.");
+    logLine("LINE_FOLLOW: CAL? shows the profile. Center line, ARM, then GO. Mode changes DISARM.");
+    logLine("AO calibration: CAL=WHITE/BLACK[/FLOOR], five ADC counts per tuple (S1 to S5).");
     logf("RIGHT_LINE: ARM, center the line, then RUN. Right PWM %d, up to %lu ms.\n",
                   RIGHT_LINE_TEST_PWM, RIGHT_LINE_TEST_MAX_RUN_MS);
     logLine(AUTO_LINE_MODE ?
             "AUTO: auto line follow (runs whenever a centered line is seen). BOOT press = off/on, any key = off." :
             "BOOT button while stopped: press+release = LINE_FOLLOW, ARM, countdown, GO. Press again = stop.");
     logLine("TUNING while stopped: KP= | KD= | SPD= | TRIM= | LIMIT= | PULSE= | FF= | X= | CAL? | GET | SAVE");
-    logLine("TRACE=1/0 samples at 50 Hz in sensor and bench modes. LAST shows latest run.");
+    logLine("TRACE=1/0 enables/disables 50 Hz samples. LAST shows latest run.");
     logf("Duty range -%d..%d/255, manual timeout=%lu ms, RUN limit=%lu ms.\n",
                   MAX_SPEED, MAX_SPEED, MOTOR_TEST_TIMEOUT_MS, LINE_FOLLOW_MAX_RUN_MS);
 }
@@ -342,10 +348,13 @@ void printStatus() {
 }
 
 void printSensorSample(const SensorFrame& frame) {
+    const bool following = status.mode == RobotMode::LINE_FOLLOW;
+    const auto& bits = following ? observation.black : frame.active;
     logf("RAW=[%d,%d,%d,%d,%d] BITS=%d%d%d%d%d RAW_OK=%d VALID=%d ALL=%d",
                   frame.raw[0], frame.raw[1], frame.raw[2], frame.raw[3], frame.raw[4],
-                  frame.active[0], frame.active[1], frame.active[2], frame.active[3], frame.active[4],
-                  frame.rawAvailable, frame.valid, frame.allActive);
+                  bits[0], bits[1], bits[2], bits[3], bits[4], frame.rawAvailable,
+                  following ? observation.reading == LineReading::Position : frame.valid,
+                  following ? observation.blackCount == SENSOR_COUNT : frame.allActive);
 }
 
 void printSensorDiagnostic(const SensorFrame& frame) {
@@ -357,19 +366,22 @@ void printSensorDiagnostic(const SensorFrame& frame) {
     } else {
         logf("%s:N/A", input);
     }
-    if (analog) {
-        const auto& thresholds = SENSOR_ANALOG_THRESHOLDS;
-        logf(" | THR:[%d,%d,%d,%d,%d]",
-                      thresholds[0], thresholds[1], thresholds[2], thresholds[3], thresholds[4]);
+    if (analog && lineCalibrationApplied()) {
+        const auto& c = lineCalibration();
+        char polarity[SENSOR_COUNT + 1]{};
+        for (std::size_t i = 0; i < SENSOR_COUNT; ++i) polarity[i] = c.black[i] > c.white[i] ? '+' : '-';
+        logf(" | THR:[%d,%d,%d,%d,%d] | POL:%s", c.blackThreshold(0), c.blackThreshold(1),
+             c.blackThreshold(2), c.blackThreshold(3), c.blackThreshold(4), polarity);
+    } else if (analog) {
+        logf(" | THR:%s", "N/A");
     }
-    // Comparing counts to configuration cannot verify the physical black/white mapping.
-    if (!frame.rawAvailable) {
+    if (observation.reading == LineReading::Invalid) {
         logLine(" | BIN:N/A | ACT:N/A | CLASS:UNVERIFIED");
         return;
     }
-    logf(" | BIN:%d%d%d%d%d | ACT:%u/5 | CLASS:UNVERIFIED\n",
-                  frame.active[0], frame.active[1], frame.active[2], frame.active[3], frame.active[4],
-                  static_cast<unsigned int>(frame.activeCount));
+    const auto& bits = observation.black;
+    logf(" | BIN:%d%d%d%d%d | ACT:%u/5 | CLASS:%s\n", bits[0], bits[1], bits[2], bits[3], bits[4],
+         observation.blackCount, analog ? "PROFILE" : "UNVERIFIED");
 }
 
 // In một dòng log cảm biến: giá trị thô, bit, trạng thái, vị trí, sai số,
@@ -386,15 +398,16 @@ void printSensors() {
 
 void printTrace() {
     const auto& r = status.sensors.raw;
-    const auto& b = status.sensors.active;
+    char bits[SENSOR_COUNT + 1]{};
+    for (std::size_t i = 0; i < SENSOR_COUNT; ++i) bits[i] = observation.black[i] ? '1' : '0';
     const auto& n = observation.strength;
     const bool following = status.running && status.mode == RobotMode::LINE_FOLLOW;
-    logf("LINE T_US=%u RAW=%d,%d,%d,%d,%d NORM=%.3f,%.3f,%.3f,%.3f,%.3f BIN=%d%d%d%d%d "
-         "POS=%s%.3f CONF=%.3f SIGNAL=%d EDGE=%d P=%.2f D=%.2f BASE=%.2f L=%d R=%d STATE=%s ADC_US=%u\n",
+    logf("LINE T_US=%u RAW=%d,%d,%d,%d,%d NORM=%.3f,%.3f,%.3f,%.3f,%.3f BIN=%s "
+         "POS=%s%.3f CONF=%.3f SIGNAL=%d EDGE=%d P=%.2f I=%.2f D=%.2f BASE=%.2f L=%d R=%d STATE=%s ADC_US=%u\n",
          lastSampleUs, r[0], r[1], r[2], r[3], r[4], n[0], n[1], n[2], n[3], n[4],
-         b[0], b[1], b[2], b[3], b[4], observation.reading == LineReading::Position ? "" : "NA:",
+         observation.reading == LineReading::Invalid ? "NA" : bits, observation.reading == LineReading::Position ? "" : "NA:",
          observation.position, observation.confidence, observation.signal, observation.outer,
-         followOutput.p, followOutput.d, followOutput.base, status.leftCommand, status.rightCommand,
+         followOutput.p, followOutput.i, followOutput.d, followOutput.base, status.leftCommand, status.rightCommand,
          following ? followStateName(followOutput.state) : modeName(status.mode), adcUs);
 }
 
@@ -402,15 +415,13 @@ void printProfile() {
     char settings[192], cal[192];
     tuningCommand("GET", false, settings, sizeof(settings));
     tuningCommand("CAL?", false, cal, sizeof(cal));
-    logf("LINE_CFG FW=%s PERIOD_US=%u LOSS_US=%u BRIDGE_US=%u AMBIG_US=%u SETTLE_US=%u "
+    logf("LINE_CFG FW=%s PERIOD_US=%u LOSS_US=%u BRIDGE_US=0 AMBIG_US=%u SETTLE_US=%u "
          "SEARCH_SWITCH_US=%u SEARCH_PWM=%d REV_PWM=%d REACQ=%u D_TAU=%.3f PEAK=%.2f MASS=%.2f %s\n",
-         FIRMWARE_ID, LINE_PERIOD_US, LINE_LOSS_LIMIT_US, LINE_BLIND_BRIDGE_US, LINE_AMBIGUITY_LIMIT_US,
+         FIRMWARE_ID, LINE_PERIOD_US, LINE_LOSS_LIMIT_US, LINE_AMBIGUITY_LIMIT_US,
          LINE_SETTLE_US, LINE_PRIMARY_SEARCH_US, LINE_SEARCH_PWM_LIMIT, LINE_REVERSE_PWM_LIMIT,
          LINE_REACQUIRE_SAMPLES, LINE_DERIVATIVE_TAU_S, LINE_MIN_PEAK, LINE_MIN_MASS, settings);
-    auto& t = SENSOR_ANALOG_THRESHOLDS;
-    logf("LINE_CAL INVERT=%d STEER_INVERT=%d MOTOR=%d,%d,%d THR=%d,%d,%d,%d,%d %s\n", INVERT_LINE_SENSOR,
-         INVERT_PID_ERROR, LEFT_MOTOR_IS_CHANNEL_A, INVERT_LEFT_MOTOR, INVERT_RIGHT_MOTOR,
-         t[0], t[1], t[2], t[3], t[4], cal);
+    logf("LINE_CAL INVERT=%d STEER_INVERT=%d MOTOR=%d,%d,%d %s\n", INVERT_LINE_SENSOR,
+         INVERT_PID_ERROR, LEFT_MOTOR_IS_CHANNEL_A, INVERT_LEFT_MOTOR, INVERT_RIGHT_MOTOR, cal);
 }
 
 void stopForLine(const char* reason, unsigned long now) {
@@ -784,15 +795,24 @@ bool modesRun(unsigned long now) {
     return true;
 }
 
+<<<<<<< Updated upstream
 // Khởi tạo lúc bật nguồn: về MOTOR_TEST, STOPPED + DISARMED, cấu hình nút
 // chọn chế độ (nếu bật) và nút BOOT. Bánh không quay khi cấp điện; nếu
 // AUTO_LINE_MODE thì sau AUTO_LINE_START_DELAY_MS mới ARM và chờ thấy line.
+=======
+// Khởi tạo chế độ mặc định ở trạng thái STOPPED + DISARMED, cấu hình nút
+// (nếu bật) và hẹn giờ tự khởi động dò line (nếu AUTO_START_ON_BOOT).
+>>>>>>> Stashed changes
 void modesInit(unsigned long now) {
     diagnosticsInit();
     tuningInit();
     status = RobotStatus{};
+<<<<<<< Updated upstream
     autoLine = autoLineCountdown = false;
     modesSelect(RobotMode::MOTOR_TEST, now);
+=======
+    modesSelect(BOOT_BENCH_PROFILE ? RobotMode::MOTOR_TEST : RobotMode::LINE_FOLLOW, now);
+>>>>>>> Stashed changes
     if (MODE_BUTTON_ENABLED) {
         pinMode(MODE_BUTTON_PIN, INPUT_PULLUP);
         buttonCandidate = buttonStable = digitalRead(MODE_BUTTON_PIN) == HIGH;
@@ -823,6 +843,7 @@ void modesUpdate(unsigned long now) {
     pollBootButton(now);
     const unsigned sampled = micros();
     const bool following = status.mode == RobotMode::LINE_FOLLOW;
+    const bool sensorTest = status.mode == RobotMode::SENSOR_TEST;
     const bool rightLine = status.mode == RobotMode::RIGHT_LINE;
     const bool scheduled = static_cast<int32_t>(sampled - nextLineTick) >= 0;
     if (((following || traceEnabled) && scheduled) || (!following && now - lastControlAt >= CONTROL_PERIOD_MS)) {
@@ -835,10 +856,11 @@ void modesUpdate(unsigned long now) {
         lastSampleUs = sampled;
         status.sensors = sensorsRead(now);
         adcUs = static_cast<unsigned>(micros()) - sampled;
-        if (following || traceEnabled) {
+        if (following || sensorTest || traceEnabled) {
             if (sampleRevision != lineCalibrationRevision()) validSamples = 0;
             sampleRevision = lineCalibrationRevision();
-            observation = observeLine(status.sensors, SENSOR_INPUT_MODE, lineCalibration());
+            observation = SENSOR_INPUT_MODE == SensorInputMode::ANALOG_AO && !lineCalibrationApplied() ?
+                          LineObservation{} : observeLine(status.sensors, SENSOR_INPUT_MODE, lineCalibration());
         }
         const bool ready = rightLine ? rightLineIsCentered(status.sensors) : following && lineStartReady();
         validSamples = ready ? std::min(validSamples + 1, LINE_START_VALID_SAMPLES) : 0;
@@ -865,7 +887,7 @@ void modesUpdate(unsigned long now) {
             status.correction = followOutput.correction;
             status.leftCommand = followOutput.left;
             status.rightCommand = followOutput.right;
-            stats.record(observation, followOutput, status.sensors);
+            stats.record(observation, followOutput);
             if (static_cast<unsigned>(micros()) - sampled >= LINE_STALE_US) followOutput.fault = "STALE_CONTROL";
             if (!followOutput.fault) setMotorSpeeds(status.leftCommand, status.rightCommand);
             const unsigned work = static_cast<unsigned>(micros()) - sampled;
@@ -878,8 +900,7 @@ void modesUpdate(unsigned long now) {
     autoLineUpdate(now);
     const unsigned long logNow = millis();
     checkMotionDeadline(logNow);
-    const bool sensorTest = status.mode == RobotMode::SENSOR_TEST;
-    const unsigned long interval = traceEnabled || (following && status.running) ? 20 :
+    const unsigned long interval = traceEnabled ? 20 :
                                    sensorTest ? SENSOR_TEST_LOG_INTERVAL_MS : DEBUG_LOG_INTERVAL_MS;
     if (logNow - lastLogAt >= interval) {
         lastLogAt = logNow;

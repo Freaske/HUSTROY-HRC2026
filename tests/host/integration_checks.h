@@ -83,6 +83,9 @@ void runPureLogicChecks() {
     assert(saturated.update(-2, 0.02f).output == -5);
     PidController iOnly({0, 10, 0, 2, 5});
     assert(iOnly.update(1, 1).output == 5 && iOnly.integral() == 0);
+    PidController withTrim({0, 10, 0, 2, 5});
+    assert(withTrim.updateWithRate(1, 0, 0.1f, 4.5f).output == 5 && withTrim.integral() == 0);
+    assert(withTrim.updateWithRate(-1, 0, 0.1f, 4.5f).output == 3.5f && withTrim.integral() < 0);
     assert(!pid.update(1, 0).valid);
     assert(!pid.update(1, 2).valid);
     assert(!pid.update(std::numeric_limits<float>::quiet_NaN(), 0.02f).valid);
@@ -105,11 +108,10 @@ void runPureLogicChecks() {
 }
 
 void runLineV5LogicChecks() {
-    assert(lineCalibrationValid(LINE_BENCH_CALIBRATION, false));
-    assert(!lineCalibrationValid(LINE_BENCH_CALIBRATION, true));
+    assert(lineCalibrationValid(LINE_BENCH_CALIBRATION));
     auto broken = LINE_BENCH_CALIBRATION;
     broken.coordinates[2] = broken.coordinates[1];
-    assert(!lineCalibrationValid(broken, false));
+    assert(!lineCalibrationValid(broken));
     auto sample = [](const std::array<int, SENSOR_COUNT>& raw) {
         return observeLine(interpretSensorRaw(raw, SensorInputMode::ANALOG_AO, SENSOR_ANALOG_THRESHOLDS,
                                               false, true), SensorInputMode::ANALOG_AO, LINE_BENCH_CALIBRATION);
@@ -117,12 +119,13 @@ void runLineV5LogicChecks() {
     const auto white = LINE_BENCH_CALIBRATION.white;
     auto raw = white;
     raw[2] = 590; // Historical S3 false positive with the legacy 572-count threshold.
-    assert(sample(raw).reading == LineReading::Missing && !sample(raw).signal);
+    assert(sample(raw).reading == LineReading::Missing && !sample(raw).signal && sample(raw).blackCount == 0);
     raw[2] = 2550;
     raw[3] = 1500; // Useful analog edge below the legacy binary threshold.
     const auto interpolated = sample(raw);
     assert(interpolated.reading == LineReading::Position && interpolated.position > 0.20f &&
            interpolated.position < 0.40f && interpolated.confidence > 0.5f);
+    assert(interpolated.blackCount == 1 && interpolated.black[2]);
     raw = white;
     raw.front() = raw.back() = 3500;
     assert(sample(raw).reading == LineReading::Ambiguous && sample(raw).signal);
@@ -148,7 +151,7 @@ void runLineV5LogicChecks() {
     assert(result.left == 60 && result.right == 60);
     const auto missing = sample(white);
     result = tick(missing);
-    assert(result.state == FollowState::Search && result.base > 0);
+    assert(result.state == FollowState::Search && result.left == 0 && result.right == 0);
     tick(missing);
     result = tick(missing);
     assert(result.base == 0 && result.left + result.right <= 0);
@@ -211,6 +214,31 @@ void startFollow() {
 
 void runSystemChecks(const std::string& scenario) {
     expectStopped();
+    if (scenario == "system-default-line") {
+        assert(modesStatus().mode == RobotMode::LINE_FOLLOW && !modesStatus().armed);
+        assert(lineCalibrationApplied());
+        warmup();
+        send("GO\n"); expectStopped();
+        assert(!modesStatus().running);
+        send("ARM\n"); warmup(); send("GO\n");
+        assert(modesStatus().running); expectStopped();
+        Serial.output.clear();
+        for (int i = 0; i < 8; ++i) followTick();
+        assert(modesStatus().leftCommand > 0 && modesStatus().rightCommand > 0);
+        assert(Serial.output.find("LINE T_US=") == std::string::npos);
+        for (std::size_t i = 0; i < SENSOR_COUNT; ++i) rawInputs[SENSOR_PINS[i]] = SENSOR_ANALOG_THRESHOLDS[i];
+        followTick();
+        assert(modesStatus().sensors.allActive && modesStatus().running);
+        assert(modesStatus().leftCommand != 0 || modesStatus().rightCommand != 0);
+        for (std::size_t i = 0; i < SENSOR_COUNT; ++i) {
+            rawInputs[SENSOR_PINS[i]] = lineCalibration().blackThreshold(i);
+        }
+        followTick(); expectStopped();
+        for (unsigned i = 0; i < LINE_AMBIGUITY_LIMIT_US / LINE_PERIOD_US; ++i) followTick();
+        assert(!modesStatus().running && !modesStatus().armed);
+        assert(std::string(modesStatus().stopReason) == "LINE_AMBIGUOUS");
+        return;
+    }
     if (scenario == "system-right-line") {
         setPattern("00000");
         send("MODE RIGHT_LINE\nARM\n"); warmup(); send("GO\n");
@@ -258,6 +286,27 @@ void runSystemChecks(const std::string& scenario) {
         expectStopped();
         send("CAL=200,200,200,200,200/201,201,201,201,201/200,200,200,200,200\n");
         assert(!lineCalibrationApplied());
+        send("CAL=651,602,627,620,2552/801,598,592,619,2704\n"); // Low contrast at the 2 mm test height.
+        assert(!lineCalibrationApplied());
+        send("CAL=300,200,2000,200,200/1500,1500,999,1500,1500\n");
+        assert(lineCalibrationApplied());
+        assert(lineCalibration().floor[0] == 450 && lineCalibration().floor[2] == 1875);
+        assert(lineCalibration().blackThreshold(2) == 1499);
+        send("MODE SENSOR_TEST\n");
+        for (std::size_t i = 0; i < SENSOR_COUNT; ++i) rawInputs[SENSOR_PINS[i]] = lineCalibration().white[i];
+        rawInputs[SENSOR_PINS[2]] = 1500;
+        step(180);
+        assert(Serial.output.find("POL:++-++ | BIN:00000") != std::string::npos);
+        rawInputs[SENSOR_PINS[2]] = 1499;
+        step(180);
+        assert(Serial.output.find("POL:++-++ | BIN:00100") != std::string::npos);
+        expectStopped();
+        rawInputs[SENSOR_PINS[2]] = 999;
+        send("MODE LINE_FOLLOW\nARM\n"); warmup(); send("GO\n");
+        assert(modesStatus().running);
+        for (int i = 0; i < 8; ++i) followTick();
+        assert(modesStatus().leftCommand > 0 && modesStatus().rightCommand > 0);
+        send("DISARM\n"); expectStopped();
         applyCalibration();
         send("KP=20\nKD=0\nSPD=75\nTRIM=3\nX=-2,-1,0,1,2\nFF=35,30,33,30/25,25,25,25\nLIMIT=700\n");
         startFollow();
@@ -270,7 +319,8 @@ void runSystemChecks(const std::string& scenario) {
         send("STOP\n"); expectStopped();
         send("SPD=50\nTRIM=0\nKP=nan\nKD=-1\nGET\nCAL?\n");
         assert(tuningParameters().speed == 50 && tuningParameters().kp == 20 && tuningParameters().kd == 0);
-        assert(Serial.output.find("KP=20 KI=0 KD=0 SPD=50 MAX=") != std::string::npos);
+        assert(Serial.output.find("KP=20 KI=") != std::string::npos &&
+               Serial.output.find("KD=0 SPD=50 MAX=") != std::string::npos);
         startFollow();
         send("!\n"); expectStopped();
         return;
@@ -302,6 +352,7 @@ void runSystemChecks(const std::string& scenario) {
         runUntil(true, AUTO_LINE_DETECT_SAMPLES + 10);
         assert(robot.armed && robot.mode == RobotMode::LINE_FOLLOW && modesAutoLineActive());
         for (int i = 0; i < 22; ++i) followTick();
+<<<<<<< Updated upstream
         expectSpeeds(tuningParameters().speed, tuningParameters().speed); // Wheels follow the line.
         setPattern("00010"); for (int i = 0; i < 12; ++i) followTick();
         assert(robot.running && robot.leftCommand > robot.rightCommand); // Line right -> turn right.
@@ -340,10 +391,39 @@ void runSystemChecks(const std::string& scenario) {
         assert(!robot.running && std::string(robot.stopReason) == "SENSOR_FAULT"); expectStopped();
         setPattern("00100"); staysStopped(100);
         assert(!modesAutoLineActive() && !robot.armed);
+=======
+        expectSpeeds(BASE_SPEED, BASE_SPEED);
+        send("!"); expectStopped(); assert(!modesStatus().armed); send("\n");
+        warmup(); expectStopped();
+        return;
+    }
+    if (scenario == "system-autostart" || scenario == "system-autostart-cancel") {
+        assert(AUTO_START_ON_BOOT && LINE_AUTO_RESUME && SENSOR_INPUT_MODE == SensorInputMode::DIGITAL_DO);
+        expectStopped(); assert(!modesStatus().armed);
+        if (scenario == "system-autostart-cancel") {
+            send("\n");
+            step(AUTO_START_DELAY_MS * 2); warmup();
+            assert(!modesStatus().armed && modesStatus().mode == RobotMode::LINE_FOLLOW);
+            expectStopped();
+            return;
+        }
+        step(AUTO_START_DELAY_MS - 1);
+        assert(!modesStatus().armed); expectStopped();
+        step(1);
+        assert(modesStatus().mode == RobotMode::LINE_FOLLOW && modesStatus().armed &&
+               modesStatus().running && modesStatus().paused);
+        expectStopped();
+        for (int i = 0; i < 25; ++i) followTick();
+        expectSpeeds(BASE_SPEED, BASE_SPEED);
+        send("STOP\n"); expectStopped();
+        for (int i = 0; i < 300; ++i) step(); // Never re-triggers after STOP.
+        assert(!modesStatus().running); expectStopped();
+>>>>>>> Stashed changes
         return;
     }
     if (scenario == "system-button" || scenario == "system-held-button") {
         assert(MODE_BUTTON_ENABLED);
+        send("MODE MOTOR_TEST\n");
         if (scenario == "system-held-button") {
             step(MODE_BUTTON_DEBOUNCE_MS + 1);
             assert(modesStatus().mode == RobotMode::MOTOR_TEST);
@@ -397,9 +477,10 @@ void runSystemChecks(const std::string& scenario) {
         } else {
             assert(Serial.output.find("DIG:[") == 0);
         }
+        const char* classification = SENSOR_INPUT_MODE == SensorInputMode::ANALOG_AO ? "PROFILE" : "UNVERIFIED";
         assert(Serial.output.find(" | BIN:" + bits + " | ACT:" +
                                   std::to_string(std::count(bits.begin(), bits.end(), '1')) +
-                                  "/5 | CLASS:UNVERIFIED") != std::string::npos);
+                                  "/5 | CLASS:" + classification) != std::string::npos);
         expectStopped();
     }
 
@@ -409,12 +490,16 @@ void runSystemChecks(const std::string& scenario) {
         setPattern(bits); followTick();
         const bool missing = bits == "00000";
         const unsigned limit = (missing ? LINE_LOSS_LIMIT_US : LINE_AMBIGUITY_LIMIT_US) / LINE_PERIOD_US;
-        if (!missing) expectStopped(); // Ambiguous frames cancel output on the first sample.
+        expectStopped(); // No trusted side from the centered run, or an ambiguous frame.
         for (unsigned elapsed = 1; elapsed < limit; ++elapsed) {
             followTick(); assert(modesStatus().running);
+<<<<<<< Updated upstream
             const int search = std::min(tuningParameters().speed, LINE_SEARCH_PWM_LIMIT);
             if (missing && elapsed == 3) expectSpeeds(-search, search);
             if (missing && elapsed == 12) expectSpeeds(search, -search);
+=======
+            expectStopped();
+>>>>>>> Stashed changes
         }
         followTick();
         assert(!modesStatus().running && !modesStatus().armed);
@@ -449,6 +534,7 @@ void runSystemChecks(const std::string& scenario) {
     startFollow(); step(LINE_STALE_US / 1000);
     assert(std::string(modesStatus().stopReason) == "STALE_CONTROL"); expectStopped();
     nowMs = (1ULL << 32) / 1000 - 100;
+    send("TRACE=1\n");
     startFollow(); // Cross the 32-bit micros rollover.
     assert(modesStatus().running);
     Serial.txAvailable = 0;
@@ -457,7 +543,7 @@ void runSystemChecks(const std::string& scenario) {
     send("!"); expectStopped();
     assert(!modesStatus().armed && Serial.output.rfind("TX_DROP=0") != Serial.output.rfind("TX_DROP="));
     Serial.txAvailable = 1024;
-    send("\nLIMIT=500\n");
+    send("\nTRACE=0\nLIMIT=500\n");
     startFollow();
     while (modesStatus().running) { send("RUN\n"); followTick(); }
     assert(std::string(modesStatus().stopReason) == "RUN_TIMEOUT"); expectStopped();
@@ -501,6 +587,7 @@ void runSystemChecks(const std::string& scenario) {
 
 void runArmingChecks() {
     assert(motorIsReady() && !modesStatus().armed && !modesStatus().running);
+    send("MODE MOTOR_TEST\n");
     send("LEFT 50\nRIGHT 50\nBOTH 50\nSET 100 60\nRUN\n");
     expectStopped();
     assert(!modesStatus().armed);

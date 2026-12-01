@@ -12,7 +12,17 @@
 #include "sensors.h"
 
 
+<<<<<<< Updated upstream
 constexpr char FIRMWARE_ID[] = "line-follow-v5-r3-auto";
+=======
+#ifdef HUSTROY_BOOT_BENCH
+constexpr char FIRMWARE_ID[] = "line-follow-v5-boot-bench";
+constexpr bool BOOT_BENCH_PROFILE = true;
+#else
+constexpr char FIRMWARE_ID[] = "line-follow-v5-pid";
+constexpr bool BOOT_BENCH_PROFILE = false;
+#endif
+>>>>>>> Stashed changes
 constexpr uint8_t STATUS_LED_PIN = 2;
 // GPIO2: ON 100ms, OFF 100ms, ON 100ms, OFF 700ms. No delay().
 constexpr unsigned long STATUS_LED_PULSE_MS = 100;
@@ -71,7 +81,7 @@ static_assert(MOTOR_PWM_FREQUENCY_HZ > 0 && MOTOR_PWM_FREQUENCY_HZ <= 100000,
 constexpr bool SENSOR_HARDWARE_ENABLED = true;
 constexpr SensorInputMode SENSOR_INPUT_MODE = SensorInputMode::ANALOG_AO;
 constexpr std::array<int, SENSOR_COUNT> SENSOR_PINS = {{33, 32, 34, 35, 36}};
-// Binary diagnostics use the thresholds captured from the pre-V5 ESP32.
+// Legacy SensorFrame thresholds used by RIGHT_LINE; LINE_FOLLOW uses CAL.
 constexpr std::array<int, SENSOR_COUNT> SENSOR_ANALOG_THRESHOLDS = {{2326, 2322, 572, 2031, 2343}};
 constexpr uint8_t SENSOR_ADC_BITS = 12;
 constexpr int SENSOR_ADC_MAX = (1 << SENSOR_ADC_BITS) - 1;
@@ -85,6 +95,7 @@ constexpr bool SENSOR_CALIBRATION_CONFIRMED = true;
 constexpr bool SENSOR_DISCONNECT_BIAS_CONFIRMED = true;
 constexpr bool INVERT_PID_ERROR = false;
 
+<<<<<<< Updated upstream
 // Gains in duty per sensor pitch and duty per sensor pitch/s.
 // 27/11 floor runs at SPD 90: KP=34/KD=0.45 oscillated (line at an outer eye 60% of the time,
 // 123 line losses); KP=20/KD=1.2 stalled with the line at S5 (outer wheel ~74, inner ~0).
@@ -95,7 +106,31 @@ constexpr float PID_KD = 1.2f;
 // values (lowest BOTH n that moves the robot on the floor). Reverse values <= LINE_REVERSE_PWM_LIMIT.
 constexpr std::array<int, 4> LINE_FF_START = {{85, 75, 85, 75}};
 constexpr std::array<int, 4> LINE_FF_SUSTAIN = {{65, 60, 65, 60}};
+=======
+// LINE_FOLLOW tuning. Start at BASE_SPEED above before increasing SPD.
+constexpr float PID_KP = 34.0f;
+constexpr float PID_KI = 3.0f;
+constexpr float PID_KD = 0.45f;
+constexpr float PID_INTEGRAL_LIMIT = 2.0f; // Error * seconds, up to 6 PWM at the default Ki.
+>>>>>>> Stashed changes
 constexpr int LINE_FOLLOW_STEER_TRIM = 4; // + boosts left / reduces right to counter leftward drift
+constexpr unsigned LINE_PERIOD_US = 10000;
+constexpr unsigned LINE_STALE_US = 50000;
+constexpr unsigned LINE_LOSS_LIMIT_US = 300000;
+constexpr unsigned LINE_AMBIGUITY_LIMIT_US = 80000;
+constexpr unsigned LINE_SETTLE_US = 140000;
+constexpr unsigned LINE_PRIMARY_SEARCH_US = 110000;
+constexpr unsigned LINE_REACQUIRE_SAMPLES = 3;
+constexpr int LINE_SEARCH_PWM_LIMIT = 55;
+constexpr int LINE_REVERSE_PWM_LIMIT = 45;
+constexpr int LINE_STEERING_HEADROOM_PWM = 18;
+constexpr float LINE_EDGE_REVERSE_ENTER = 1.55f;
+constexpr float LINE_EDGE_REVERSE_EXIT = 1.25f;
+constexpr float LINE_DERIVATIVE_TAU_S = 0.045f;
+constexpr int LINE_MIN_CONTRAST_ADC = 128;
+constexpr float LINE_MIN_PEAK = 0.14f;
+constexpr float LINE_MIN_MASS = 0.21f;
+constexpr bool LINE_USE_BENCH_CALIBRATION = true; // Use the measured default if NVS has no applied CAL.
 constexpr unsigned long CONTROL_PERIOD_MS = 20;
 constexpr unsigned long CONTROL_MAX_GAP_MS = 100;
 constexpr unsigned long DEBUG_LOG_INTERVAL_MS = 250;
@@ -133,11 +168,22 @@ static_assert(DEBUG_LOG_INTERVAL_MS >= 100, "Do not flood the serial control loo
 static_assert(LINE_START_VALID_SAMPLES > 0, "Require valid frames before RUN");
 static_assert(LINE_FOLLOW_MAX_RUN_MS > 0 && LINE_FOLLOW_MAX_RUN_MS <= 120000,
               "Initial line trials must be finite: 1..120000 ms per RUN");
+<<<<<<< Updated upstream
 static_assert(AUTO_LINE_START_DELAY_MS >= 1000 && AUTO_LINE_START_DELAY_MS <= 10000,
               "Auto line start delay must be 1..10 s so hands can leave the robot");
 static_assert(AUTO_LINE_DETECT_SAMPLES >= LINE_START_VALID_SAMPLES && AUTO_LINE_DETECT_SAMPLES <= 100,
               "Auto line detection needs LINE_START_VALID_SAMPLES..100 samples");
 static_assert(PID_KP >= 0 && PID_KD >= 0, "PD defaults must be nonnegative");
+=======
+static_assert(PID_KP >= 0 && PID_KI >= 0 && PID_KD >= 0 && PID_INTEGRAL_LIMIT > 0,
+              "PID gains must be nonnegative and integral limit positive");
+static_assert(LINE_PERIOD_US > 0 && LINE_PERIOD_US < LINE_STALE_US &&
+              LINE_PRIMARY_SEARCH_US < LINE_LOSS_LIMIT_US && LINE_REACQUIRE_SAMPLES > 0 &&
+              LINE_SEARCH_PWM_LIMIT > 0 && LINE_REVERSE_PWM_LIMIT > 0 &&
+              LINE_STEERING_HEADROOM_PWM >= 0 && LINE_EDGE_REVERSE_EXIT >= 0 &&
+              LINE_EDGE_REVERSE_EXIT <= LINE_EDGE_REVERSE_ENTER && LINE_DERIVATIVE_TAU_S >= 0,
+              "Invalid line timing, steering or recovery limits");
+>>>>>>> Stashed changes
 static_assert(LINE_FOLLOW_STEER_TRIM >= -30 && LINE_FOLLOW_STEER_TRIM <= 30,
               "Steer trim must be -30..30");
 static_assert(!BOOT_START_BUTTON_ENABLED ||
