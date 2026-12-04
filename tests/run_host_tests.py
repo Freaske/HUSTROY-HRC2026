@@ -17,6 +17,8 @@ FIXTURE = dict(zip(
      "MOTOR_BIN1_PIN", "MOTOR_BIN2_PIN", "MOTOR_STBY_PIN"],
     [18, 19, 21, 22, 23, 25, 26],
 ))
+# Logic/integration expectations (ramp timing, exact duties) assume SPD 60 and no motor dead band.
+IDEAL_MOTOR = {"BASE_SPEED": "60", "LINE_FF_START": "{{0,0,0,0}}", "LINE_FF_SUSTAIN": "{{0,0,0,0}}"}
 
 
 def configure(changes):
@@ -28,7 +30,7 @@ def configure(changes):
 
 
 def build(folder, changes, expect_failure=False,
-          error_text="Motor GPIOs unassigned, duplicated, reserved or unsafe", flags=()):
+          error_text="Motor GPIOs unassigned, duplicated, reserved or unsafe"):
     # Mirror headers so quoted sibling config.h includes use this fixture too.
     # Otherwise hardware_config.h would silently read the locked production config.
     for header in (ROOT / "include").glob("*.h"):
@@ -36,7 +38,7 @@ def build(folder, changes, expect_failure=False,
             (folder / header.name).write_bytes(header.read_bytes())
     (folder / "config.h").write_text(configure(changes), encoding="utf-8")
     command = ["c++", "-std=c++17", "-Wall", "-Wextra", "-Werror",
-               "-DCONFIG_IDF_TARGET_ESP32", *flags, "-I", str(folder),
+               "-DCONFIG_IDF_TARGET_ESP32", "-I", str(folder),
                "-I", str(ROOT / "tests/host"), "-I", str(ROOT / "include"),
                str(ROOT / "src/motor.cpp"), str(ROOT / "src/main.cpp"),
                str(ROOT / "src/sensors.cpp"), str(ROOT / "src/pid.cpp"), str(ROOT / "src/modes.cpp"),
@@ -60,10 +62,13 @@ def main():
                 subprocess.run([str(folder / "test"), scenario], check=True)
             print("PASS: current bench config driver and arming", flush=True)
         # Exercise USB-only diagnostics even when the production bench config is enabled.
-        build(folder, {"MOTOR_HARDWARE_ENABLED": "false"})
+        # Logic/integration expectations (ramp timing, duties) are written for SPD 60.
+        build(folder, {"MOTOR_HARDWARE_ENABLED": "false", **IDEAL_MOTOR})
         subprocess.run([str(folder / "test"), "disabled"], check=True)
         subprocess.run([str(folder / "test"), "logic"], check=True)
-        enabled = {**FIXTURE, "MOTOR_HARDWARE_ENABLED": "true"}
+        # Manual-start behaviour; the automatic line mode has its own scenario below.
+        enabled = {**FIXTURE, "MOTOR_HARDWARE_ENABLED": "true", "AUTO_LINE_MODE": "false",
+                   "POWER_ON_LAUNCH_ENABLED": "false", **IDEAL_MOTOR}
         build(folder, enabled)
         for scenario in ["driver", "serial", "arming", "attach-a", "attach-b", "init-write",
                          "init-stop", "runtime-fault", "stop-fault"]:
@@ -95,7 +100,12 @@ def main():
                          "SENSOR_CALIBRATION_CONFIRMED": "true",
                          "SENSOR_DISCONNECT_BIAS_CONFIRMED": "true",
                          "LINE_FOLLOW_STEER_TRIM": "0",
-                         "LINE_AUTO_RESUME": "false", "AUTO_START_ON_BOOT": "false"}
+                         # These tests apply CAL= themselves and check GO is blocked without it.
+                         "LINE_USE_BENCH_CALIBRATION": "false"}
+        build(folder, {**sensor_config, "INVERT_LINE_SENSOR": "false",
+                       "LINE_USE_BENCH_CALIBRATION": "true", "DEBUG_LOG_INTERVAL_MS": "250",
+                       "SENSOR_ANALOG_THRESHOLDS": "{{2326,2322,572,2031,2343}}"})
+        subprocess.run([str(folder / "test"), "system-default-line"], check=True)
         for name, changes in [
             ("analog", {}),
             ("digital", {"SENSOR_INPUT_MODE": "SensorInputMode::DIGITAL_DO",
@@ -121,15 +131,12 @@ def main():
             build(folder, {**sensor_config, **changes})
             subprocess.run([str(folder / "test"), "system-gates"], check=True)
             print(f"PASS: RUN blocked by {name}", flush=True)
-        build(folder, {**sensor_config, "LINE_AUTO_RESUME": "true"})
-        subprocess.run([str(folder / "test"), "system-auto"], check=True)
-        auto_config = {**sensor_config, "LINE_AUTO_RESUME": "true", "AUTO_START_ON_BOOT": "true",
-                       "SENSOR_INPUT_MODE": "SensorInputMode::DIGITAL_DO"}
-        build(folder, auto_config)
-        for scenario in ["system-autostart", "system-autostart-cancel"]:
-            subprocess.run([str(folder / "test"), scenario], check=True)
-        build(folder, auto_config, flags=("-DHUSTROY_BOOT_BENCH",))
-        subprocess.run([str(folder / "test"), "system-boot-bench"], check=True)
+        build(folder, {**sensor_config, "AUTO_LINE_MODE": "true", "LINE_USE_BENCH_CALIBRATION": "true"})
+        subprocess.run([str(folder / "test"), "system-auto-line"], check=True)
+        build(folder, {**sensor_config, "SENSOR_INPUT_MODE": "SensorInputMode::DIGITAL_DO",
+                       "SENSOR_ANALOG_THRESHOLDS": "{{0,0,0,0,0}}",
+                       "AUTO_LINE_MODE": "false", "POWER_ON_LAUNCH_ENABLED": "true"})
+        subprocess.run([str(folder / "test"), "system-power-on-launch"], check=True)
         build(folder, {**sensor_config, "MODE_BUTTON_ENABLED": "true", "MODE_BUTTON_PIN": 27})
         for scenario in ["system-button", "system-held-button"]:
             subprocess.run([str(folder / "test"), scenario], check=True)

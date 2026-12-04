@@ -14,7 +14,15 @@ namespace {
 constexpr float MAX_GAIN = 1000.0f;
 constexpr int MAX_TRIM = 30;
 constexpr TuningParameters defaults{PID_KP, PID_KD, BASE_SPEED, LINE_FOLLOW_STEER_TRIM,
-                                    {}, {}, LINE_FOLLOW_MAX_RUN_MS, MOTOR_TEST_TIMEOUT_MS};
+                                    LINE_FF_START, LINE_FF_SUSTAIN, LINE_FOLLOW_MAX_RUN_MS, MOTOR_TEST_TIMEOUT_MS};
+constexpr bool defaultFloorsValid() {
+    for (unsigned i = 0; i < 4; ++i) {
+        const int limit = i % 2 == 0 ? MAX_SPEED : LINE_REVERSE_PWM_LIMIT;
+        if (LINE_FF_SUSTAIN[i] < 0 || LINE_FF_START[i] < LINE_FF_SUSTAIN[i] || LINE_FF_START[i] > limit) return false;
+    }
+    return true;
+}
+static_assert(defaultFloorsValid(), "LINE_FF_START/SUSTAIN: need 0 <= sustain <= start <= limit (reverse <= LINE_REVERSE_PWM_LIMIT)");
 TuningParameters parameters = defaults;
 LineCalibration calibration = LINE_BENCH_CALIBRATION;
 bool calibrated = false;
@@ -54,13 +62,34 @@ bool validFloors(const std::array<int, 4>& start, const std::array<int, 4>& sust
 
 #ifdef ARDUINO_ARCH_ESP32
 constexpr char NVS_NAMESPACE[] = "hustroy-test";
-constexpr char NVS_KEY[] = "line-v5-r1";
-struct SavedProfile { TuningParameters tuning; LineCalibration cal; uint32_t hasCal; };
+// A saved profile also records the config.h defaults it was saved with. When a default
+// is changed in code (e.g. BASE_SPEED), the code value wins; the sensor calibration is kept.
+constexpr char NVS_KEY[] = "line-v5-r4";
+// Older layouts without the defaults record: only their sensor calibration is reused.
+constexpr const char* LEGACY_NVS_KEYS[] = {"line-v5-r3", "line-v5-r1"};
+struct SavedProfile { TuningParameters tuning; TuningParameters defaultsAtSave; LineCalibration cal; uint32_t hasCal; };
+struct LegacyProfile { TuningParameters tuning; LineCalibration cal; uint32_t hasCal; };
+
+bool sameTuning(const TuningParameters& a, const TuningParameters& b) {
+    return a.kp == b.kp && a.kd == b.kd && a.speed == b.speed && a.trim == b.trim && a.start == b.start &&
+           a.sustain == b.sustain && a.limitMs == b.limitMs && a.pulseMs == b.pulseMs;
+}
+
+bool validTuning(const TuningParameters& t) {
+    return validGain(t.kp) && validGain(t.kd) && t.speed > 0 && t.speed <= MAX_SPEED &&
+           t.trim >= -MAX_TRIM && t.trim <= MAX_TRIM && t.limitMs >= 250 && t.limitMs <= LINE_FOLLOW_MAX_RUN_MS &&
+           t.pulseMs >= 100 && t.pulseMs <= MOTOR_TEST_TIMEOUT_MS && validFloors(t.start, t.sustain);
+}
+
+template <typename Profile>
+bool loadProfile(Preferences& flash, const char* key, Profile& out) {
+    return flash.getBytesLength(key) == sizeof(out) && flash.getBytes(key, &out, sizeof(out)) == sizeof(out);
+}
 
 bool saveParameters() {
     Preferences flash;
     if (!flash.begin(NVS_NAMESPACE, false)) return false;
-    const SavedProfile saved{parameters, calibration, calibrated ? 1u : 0u};
+    const SavedProfile saved{parameters, defaults, calibration, calibrated ? 1u : 0u};
     return flash.putBytes(NVS_KEY, &saved, sizeof(saved)) == sizeof(saved);
 }
 #endif
@@ -76,21 +105,32 @@ void tuningInit() {
             calibration.floor[i] = SENSOR_ADC_MAX - calibration.floor[i];
         }
     }
-    calibrated = false;
+    calibrated = SENSOR_INPUT_MODE == SensorInputMode::ANALOG_AO &&
+                 LINE_USE_BENCH_CALIBRATION && SENSOR_CALIBRATION_CONFIRMED &&
+                 lineCalibrationValid(calibration);
     ++calibrationRevision;
 #ifdef ARDUINO_ARCH_ESP32
     Preferences flash;
+    if (!flash.begin(NVS_NAMESPACE, true)) return;
+    const auto useCalibration = [](const LineCalibration& cal, uint32_t hasCal) {
+        if (hasCal == 1 && lineCalibrationValid(cal)) {
+            calibration = cal;
+            calibrated = true;
+        }
+    };
     SavedProfile saved{};
-    if (!flash.begin(NVS_NAMESPACE, true) || flash.getBytesLength(NVS_KEY) != sizeof(saved) ||
-        flash.getBytes(NVS_KEY, &saved, sizeof(saved)) != sizeof(saved)) return;
-    const auto& t = saved.tuning;
-    if (validGain(t.kp) && validGain(t.kd) && t.speed > 0 && t.speed <= MAX_SPEED &&
-        t.trim >= -MAX_TRIM && t.trim <= MAX_TRIM && t.limitMs >= 250 && t.limitMs <= LINE_FOLLOW_MAX_RUN_MS &&
-        t.pulseMs >= 100 && t.pulseMs <= MOTOR_TEST_TIMEOUT_MS && validFloors(t.start, t.sustain) &&
-        lineCalibrationValid(saved.cal, INVERT_LINE_SENSOR) && saved.hasCal <= 1) {
-        parameters = t;
-        calibration = saved.cal;
-        calibrated = saved.hasCal == 1;
+    if (loadProfile(flash, NVS_KEY, saved)) {
+        useCalibration(saved.cal, saved.hasCal);
+        // Saved KP/KD/SPD... apply only while config.h defaults are unchanged since SAVE.
+        if (sameTuning(saved.defaultsAtSave, defaults) && validTuning(saved.tuning)) parameters = saved.tuning;
+        return;
+    }
+    for (const char* key : LEGACY_NVS_KEYS) {
+        LegacyProfile legacy{};
+        if (loadProfile(flash, key, legacy)) {
+            useCalibration(legacy.cal, legacy.hasCal);
+            return;
+        }
     }
 #endif
 }
@@ -104,9 +144,9 @@ bool tuningCommand(const char* command, bool running, char* reply, std::size_t s
     const auto respond = [reply, size](const char* message) { std::snprintf(reply, size, "%s", message); };
     if (std::strcmp(command, "GET") == 0) {
         const auto& t = parameters;
-        std::snprintf(reply, size, "KP=%.9g KI=0 KD=%.9g SPD=%d MAX=%d TRIM=%d LIMIT=%lu PULSE=%lu "
+        std::snprintf(reply, size, "KP=%.9g KI=%.9g KD=%.9g SPD=%d MAX=%d TRIM=%d LIMIT=%lu PULSE=%lu "
                       "FF=%d,%d,%d,%d/%d,%d,%d,%d",
-                      t.kp, t.kd, t.speed, MAX_SPEED, t.trim, t.limitMs, t.pulseMs,
+                      t.kp, PID_KI, t.kd, t.speed, MAX_SPEED, t.trim, t.limitMs, t.pulseMs,
                       t.start[0], t.start[1], t.start[2], t.start[3],
                       t.sustain[0], t.sustain[1], t.sustain[2], t.sustain[3]);
         return true;
@@ -149,14 +189,25 @@ bool tuningCommand(const char* command, bool running, char* reply, std::size_t s
         else { (kp ? parameters.kp : parameters.kd) = gain; respond("OK gain"); }
     } else if (cal) {
         auto c = calibration;
-        if (readList(input, c.white, SENSOR_ADC_MAX) && *input++ == '/' &&
-            readList(input, c.black, SENSOR_ADC_MAX) && *input++ == '/' &&
-            readList(input, c.floor, SENSOR_ADC_MAX) && !*input && lineCalibrationValid(c, INVERT_LINE_SENSOR)) {
+        bool valid = readList(input, c.white, SENSOR_ADC_MAX) && *input++ == '/' &&
+                     readList(input, c.black, SENSOR_ADC_MAX);
+        if (valid && *input == '/') {
+            ++input;
+            valid = readList(input, c.floor, SENSOR_ADC_MAX);
+        } else if (valid) {
+            for (std::size_t i = 0; i < SENSOR_COUNT; ++i) {
+                c.floor[i] = c.white[i] + (c.black[i] - c.white[i]) / 8;
+            }
+        }
+        if (valid && !*input && lineCalibrationValid(c)) {
             calibration = c;
             calibrated = true;
             ++calibrationRevision;
             respond("OK CAL applied");
-        } else respond("ERR CAL needs valid white/black/floor ADC tuples");
+        } else {
+            std::snprintf(reply, size, "ERR CAL use WHITE/BLACK[/FLOOR], contrast >=%d ADC per eye and FLOOR near WHITE",
+                          LINE_MIN_CONTRAST_ADC);
+        }
     } else if (coords) {
         auto c = calibration;
         bool valid = true;
@@ -167,7 +218,7 @@ bool tuningCommand(const char* command, bool running, char* reply, std::size_t s
             valid = end != input && errno != ERANGE && (i + 1 == SENSOR_COUNT ? !*end : *end == ',');
             input = valid && *end ? end + 1 : end;
         }
-        if (valid && lineCalibrationValid(c, INVERT_LINE_SENSOR)) { calibration = c; ++calibrationRevision; respond("OK X applied"); }
+        if (valid && lineCalibrationValid(c)) { calibration = c; ++calibrationRevision; respond("OK X applied"); }
         else respond("ERR X needs 5 increasing coordinates with both sides of zero");
     } else if (ff) {
         auto t = parameters;

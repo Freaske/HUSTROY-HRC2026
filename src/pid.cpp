@@ -22,12 +22,26 @@ void PidController::reset() {
     hasPrevious_ = false;
 }
 
+void PidController::decayIntegral(float factor) {
+    if (std::isfinite(factor) && factor >= 0.0f && factor <= 1.0f) integral_ *= factor;
+}
+
 // Tính một bước PID từ sai số hiện tại và khoảng thời gian dtSeconds.
 // Trả về output = P + I + D đã giới hạn; valid = false (và reset) nếu đầu vào
 // hoặc hệ số không hợp lệ (NaN, dt ngoài 1 ms..1 s, hệ số âm...).
 PidResult PidController::update(float error, float dtSeconds) {
+    if (!std::isfinite(dtSeconds) || dtSeconds < 0.001f || dtSeconds > 1.0f) {
+        reset();
+        return {};
+    }
+    const float rate = hasPrevious_ ? (error - previousError_) / dtSeconds : 0.0f;
+    return updateWithRate(error, rate, dtSeconds, 0.0f);
+}
+
+PidResult PidController::updateWithRate(float error, float rate, float dtSeconds, float trim) {
     PidResult result;
-    if (!std::isfinite(error) || !std::isfinite(dtSeconds) || dtSeconds < 0.001f || dtSeconds > 1.0f ||
+    if (!std::isfinite(error) || !std::isfinite(rate) || !std::isfinite(trim) ||
+        !std::isfinite(dtSeconds) || dtSeconds <= 0.0f || dtSeconds > 1.0f ||
         !std::isfinite(settings_.kp) || !std::isfinite(settings_.ki) || !std::isfinite(settings_.kd) ||
         !std::isfinite(settings_.integralLimit) || !std::isfinite(settings_.outputLimit) ||
         settings_.kp < 0 || settings_.ki < 0 || settings_.kd < 0 ||
@@ -39,8 +53,8 @@ PidResult PidController::update(float error, float dtSeconds) {
     const float candidate = std::clamp(integral_ + error * dtSeconds,
                                        -settings_.integralLimit, settings_.integralLimit);
     result.p = settings_.kp * error;
-    result.d = hasPrevious_ ? settings_.kd * (error - previousError_) / dtSeconds : 0.0f;
-    const float candidateOutput = result.p + settings_.ki * candidate + result.d;
+    result.d = settings_.kd * rate;
+    const float candidateOutput = result.p + settings_.ki * candidate + result.d + trim;
     if (!std::isfinite(candidateOutput)) {
         reset();
         return PidResult{};

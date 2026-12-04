@@ -127,8 +127,18 @@ SensorFrame sensorsRead(unsigned long now) {
     if (ready) {
         std::array<int, SENSOR_COUNT> raw{};
         for (std::size_t i = 0; i < SENSOR_COUNT; ++i) {
-            raw[i] = SENSOR_INPUT_MODE == SensorInputMode::ANALOG_AO ?
-                     analogRead(SENSOR_PINS[i]) : digitalRead(SENSOR_PINS[i]);
+            if (SENSOR_INPUT_MODE == SensorInputMode::ANALOG_AO) {
+                raw[i] = analogRead(SENSOR_PINS[i]);
+            } else {
+                const int a = digitalRead(SENSOR_PINS[i]);
+                const int b = digitalRead(SENSOR_PINS[i]);
+                const int c = digitalRead(SENSOR_PINS[i]);
+                if ((a == 0 || a == 1) && (b == 0 || b == 1) && (c == 0 || c == 1)) {
+                    raw[i] = (a + b + c) >= 2 ? 1 : 0;
+                } else {
+                    raw[i] = a;
+                }
+            }
         }
         frame = interpretSensorRaw(raw, SENSOR_INPUT_MODE, SENSOR_ANALOG_THRESHOLDS,
                                    INVERT_LINE_SENSOR, SENSOR_CALIBRATION_CONFIRMED);
