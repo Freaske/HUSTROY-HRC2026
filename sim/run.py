@@ -14,7 +14,7 @@ from urllib.parse import parse_qs, urlsplit
 
 DIRECTORY = Path(__file__).resolve().parent
 ROOT = DIRECTORY.parent
-TRACKS = ("straight", "curve", "corner", "cross", "gap", "finish")
+TRACKS = ("hrc2026", "straight", "curve", "corner", "cross", "gap", "finish")
 SIM_CONFIG = {
     "MOTOR_HARDWARE_ENABLED": "true",
     "MOTOR_PWMA_PIN": "18",
@@ -66,7 +66,7 @@ def build(folder):
 
 
 def invoke(executable, *arguments):
-    return subprocess.check_output([str(executable), *(str(value) for value in arguments)], timeout=5)
+    return subprocess.check_output([str(executable), *(str(value) for value in arguments)], timeout=15)
 
 
 def run_arguments(query, config):

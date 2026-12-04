@@ -17,6 +17,7 @@ void loop();
 namespace {
 constexpr double pi = 3.141592653589793;
 constexpr double lineWidth = 18;
+constexpr double boxBorderWidth = 3.5; // 0.35 cm START/FINISH box border on HRC2026 CAD.
 constexpr double wheelTrack = 88;
 constexpr double sensorAhead = 48;
 constexpr double sensorSpacing = 12;
@@ -36,13 +37,51 @@ struct Rect { double x, y, width, height; };
 struct Checkpoint { Point center; double angle; };
 using Path = std::vector<Point>;
 struct Track {
+    double width = 1320;
+    double height = 620;
     Pose start;
     std::vector<Path> paths;
     std::vector<Rect> darkZones;
+    std::vector<Rect> boxes;
     std::vector<Checkpoint> checkpoints;
 };
 
 Track makeTrack(const std::string& id) {
+    if (id == "hrc2026") {
+        constexpr double ox = 180.0;
+        constexpr double oy = 180.0;
+        const auto addArc = [](Path& path, double cx, double cy, double radius,
+                               double a0, double a1, int steps) {
+            for (int i = 1; i <= steps; ++i) {
+                const double angle = a0 + (a1 - a0) * i / steps;
+                path.push_back(Point{ox + cx, oy + cy} + forward(angle) * radius);
+            }
+        };
+        const double dx = std::sqrt(580.0 * 580.0 - 80.0 * 80.0);
+        const double phi = std::atan2(80.0, dx);
+        Path outer{{ox + 2000.0, oy + 1400.0}, {ox + 2000.0, oy + 2000.0}, {ox + 660.0, oy + 2000.0}};
+        addArc(outer, 660.0, 1920.0, 80.0, pi / 2, pi, 16);
+        outer.push_back({ox + 580.0, oy + 1670.0});
+        addArc(outer, 660.0, 1670.0, 80.0, pi, 1.5 * pi, 16);
+        outer.push_back({ox + 780.0, oy + 1590.0});
+        addArc(outer, 780.0, 1510.0, 80.0, pi / 2, 0.0, 16);
+        outer.push_back({ox + 860.0, oy + 1330.0});
+        addArc(outer, 780.0, 1330.0, 80.0, 0.0, -pi / 2, 16);
+        outer.push_back({ox + 660.0, oy + 1250.0});
+        addArc(outer, 660.0, 1170.0, 80.0, pi / 2, pi, 16);
+        outer.push_back({ox + 580.0, oy + 1080.0});
+        addArc(outer, 500.0, 1080.0, 80.0, 0.0, -pi / 2, 16);
+        addArc(outer, 500.0, 500.0, 500.0, pi / 2, 2.0 * pi - phi, 48);
+        addArc(outer, 500.0 + dx, 420.0, 80.0, pi - phi, pi / 2, 16);
+        outer.push_back({ox + 2000.0, oy + 500.0});
+        outer.push_back({ox + 2000.0, oy + 1100.0});
+
+        const Path branch{{ox + 1290.0, oy + 2000.0}, {ox + 1290.0, oy + 1000.0}, {ox + 500.0, oy + 500.0}};
+        const Path tbar{{ox + 660.44, oy + 246.51}, {ox + 339.56, oy + 753.49}};
+        return {2360.0, 2360.0, {{ox + 2000.0, oy + 1250.0}, pi / 2},
+                {outer, branch, tbar}, {}, {{ox + 1850.0, oy + 1100.0, 300.0, 300.0}},
+                {{{ox + 2000.0, oy + 1050.0}, pi / 2}}};
+    }
     if (id == "curve") {
         Path path{{95, 230}, {540, 230}};
         for (int i = 1; i <= 30; ++i) {
@@ -50,24 +89,24 @@ Track makeTrack(const std::string& id) {
             path.push_back(Point{540, 330} + forward(angle) * 100);
         }
         path.push_back({640, 557});
-        return {{{155, 230}}, {path}, {}, {{{640, 510}, pi / 2}}};
+        return {1320, 620, {{155, 230}}, {path}, {}, {}, {{{640, 510}, pi / 2}}};
     }
     if (id == "corner") {
         const Point vertex{790, 205};
         const double exitAngle = 2 * pi / 3;
-        return {{{155, 205}}, {{{95, 205}, vertex, vertex + forward(exitAngle) * 370}},
-                {}, {{vertex + forward(exitAngle) * 305, exitAngle}}};
+        return {1320, 620, {{155, 205}}, {{{95, 205}, vertex, vertex + forward(exitAngle) * 370}},
+                {}, {}, {{vertex + forward(exitAngle) * 305, exitAngle}}};
     }
     if (id == "cross") {
-        return {{{155, 310}}, {{{95, 310}, {1220, 310}}, {{715, 100}, {715, 510}}}, {}, {}};
+        return {1320, 620, {{155, 310}}, {{{95, 310}, {1220, 310}}, {{715, 100}, {715, 510}}}, {}, {}, {}};
     }
     if (id == "gap") {
-        return {{{155, 310}}, {{{95, 310}, {655, 310}}, {{755, 310}, {1220, 310}}}, {}, {}};
+        return {1320, 620, {{155, 310}}, {{{95, 310}, {655, 310}}, {{755, 310}, {1220, 310}}}, {}, {}, {}};
     }
     if (id == "finish") {
-        return {{{155, 310}}, {{{95, 310}, {820, 310}}}, {{820, 160, 400, 300}}, {}};
+        return {1320, 620, {{155, 310}}, {{{95, 310}, {820, 310}}}, {{820, 160, 400, 300}}, {}, {}};
     }
-    return {{{155, 310}}, {{{95, 310}, {1230, 310}}}, {}, {{{1155, 310}, 0}}};
+    return {1320, 620, {{155, 310}}, {{{95, 310}, {1230, 310}}}, {}, {}, {{{1155, 310}, 0}}};
 }
 
 double distanceSquared(Point point, Point start, Point end) {
@@ -81,6 +120,23 @@ bool isDark(Point point, const Track& track) {
     for (const auto& zone : track.darkZones) {
         if (point.x >= zone.x && point.x <= zone.x + zone.width &&
             point.y >= zone.y && point.y <= zone.y + zone.height) return true;
+    }
+    const double borderRadiusSq = (boxBorderWidth * boxBorderWidth) / 4.0;
+    for (const auto& box : track.boxes) {
+        const Point tl{box.x, box.y};
+        const Point tr{box.x + box.width, box.y};
+        const Point bl{box.x, box.y + box.height};
+        const Point br{box.x + box.width, box.y + box.height};
+        if (distanceSquared(point, tl, tr) <= borderRadiusSq ||
+            distanceSquared(point, bl, br) <= borderRadiusSq ||
+            distanceSquared(point, tl, bl) <= borderRadiusSq ||
+            distanceSquared(point, tr, br) <= borderRadiusSq) {
+            return true;
+        }
+        if (point.x > box.x && point.x < box.x + box.width &&
+            point.y > box.y && point.y < box.y + box.height) {
+            return false;
+        }
     }
     for (const auto& path : track.paths) {
         for (std::size_t i = 1; i < path.size(); ++i) {
@@ -124,11 +180,12 @@ bool crossedCheckpoint(Point previous, Point current, const Checkpoint& checkpoi
 void writePoint(Point point) { std::cout << '[' << point.x << ',' << point.y << ']'; }
 
 void writeTrack(const Track& track) {
-    std::cout << "{\"width\":1320,\"height\":620,\"lineWidth\":" << lineWidth
+    std::cout << "{\"width\":" << track.width << ",\"height\":" << track.height
+              << ",\"lineWidth\":" << lineWidth
               << ",\"sensorAhead\":" << sensorAhead << ",\"sensorSpacing\":" << sensorSpacing
               << ",\"wheelTrack\":" << wheelTrack << ",\"start\":";
     writePoint(track.start.center);
-    std::cout << ",\"paths\":[";
+    std::cout << ",\"startAngle\":" << track.start.angle << ",\"paths\":[";
     for (std::size_t i = 0; i < track.paths.size(); ++i) {
         if (i) std::cout << ',';
         std::cout << '[';
@@ -143,6 +200,12 @@ void writeTrack(const Track& track) {
         if (i) std::cout << ',';
         const auto& zone = track.darkZones[i];
         std::cout << '[' << zone.x << ',' << zone.y << ',' << zone.width << ',' << zone.height << ']';
+    }
+    std::cout << "],\"boxes\":[";
+    for (std::size_t i = 0; i < track.boxes.size(); ++i) {
+        if (i) std::cout << ',';
+        const auto& box = track.boxes[i];
+        std::cout << '[' << box.x << ',' << box.y << ',' << box.width << ',' << box.height << ']';
     }
     std::cout << "],\"checkpoints\":[";
     for (std::size_t i = 0; i < track.checkpoints.size(); ++i) {
@@ -226,7 +289,7 @@ int main(int argc, char** argv) {
         if (modesStatus().running && !track.checkpoints.empty() &&
             crossedCheckpoint(previous, pose.center, track.checkpoints.back())) {
             reached = true;
-            sendCommand("STOP");
+            if (track.boxes.empty()) sendCommand("STOP");
         }
         std::cout << ',';
         writeFrame(pose, clockMs - startedAt, distance);

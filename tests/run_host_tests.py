@@ -67,7 +67,8 @@ def main():
         subprocess.run([str(folder / "test"), "disabled"], check=True)
         subprocess.run([str(folder / "test"), "logic"], check=True)
         # Manual-start behaviour; the automatic line mode has its own scenario below.
-        enabled = {**FIXTURE, "MOTOR_HARDWARE_ENABLED": "true", "AUTO_LINE_MODE": "false", **IDEAL_MOTOR}
+        enabled = {**FIXTURE, "MOTOR_HARDWARE_ENABLED": "true", "AUTO_LINE_MODE": "false",
+                   "POWER_ON_LAUNCH_ENABLED": "false", **IDEAL_MOTOR}
         build(folder, enabled)
         for scenario in ["driver", "serial", "arming", "attach-a", "attach-b", "init-write",
                          "init-stop", "runtime-fault", "stop-fault"]:
@@ -99,17 +100,12 @@ def main():
                          "SENSOR_CALIBRATION_CONFIRMED": "true",
                          "SENSOR_DISCONNECT_BIAS_CONFIRMED": "true",
                          "LINE_FOLLOW_STEER_TRIM": "0",
-<<<<<<< Updated upstream
                          # These tests apply CAL= themselves and check GO is blocked without it.
                          "LINE_USE_BENCH_CALIBRATION": "false"}
-=======
-                         "LINE_USE_BENCH_CALIBRATION": "false",
-                         "LINE_AUTO_RESUME": "false", "AUTO_START_ON_BOOT": "false"}
         build(folder, {**sensor_config, "INVERT_LINE_SENSOR": "false",
                        "LINE_USE_BENCH_CALIBRATION": "true", "DEBUG_LOG_INTERVAL_MS": "250",
                        "SENSOR_ANALOG_THRESHOLDS": "{{2326,2322,572,2031,2343}}"})
         subprocess.run([str(folder / "test"), "system-default-line"], check=True)
->>>>>>> Stashed changes
         for name, changes in [
             ("analog", {}),
             ("digital", {"SENSOR_INPUT_MODE": "SensorInputMode::DIGITAL_DO",
@@ -137,6 +133,10 @@ def main():
             print(f"PASS: RUN blocked by {name}", flush=True)
         build(folder, {**sensor_config, "AUTO_LINE_MODE": "true", "LINE_USE_BENCH_CALIBRATION": "true"})
         subprocess.run([str(folder / "test"), "system-auto-line"], check=True)
+        build(folder, {**sensor_config, "SENSOR_INPUT_MODE": "SensorInputMode::DIGITAL_DO",
+                       "SENSOR_ANALOG_THRESHOLDS": "{{0,0,0,0,0}}",
+                       "AUTO_LINE_MODE": "false", "POWER_ON_LAUNCH_ENABLED": "true"})
+        subprocess.run([str(folder / "test"), "system-power-on-launch"], check=True)
         build(folder, {**sensor_config, "MODE_BUTTON_ENABLED": "true", "MODE_BUTTON_PIN": 27})
         for scenario in ["system-button", "system-held-button"]:
             subprocess.run([str(folder / "test"), scenario], check=True)

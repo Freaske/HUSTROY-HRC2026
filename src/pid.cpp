@@ -22,6 +22,10 @@ void PidController::reset() {
     hasPrevious_ = false;
 }
 
+void PidController::decayIntegral(float factor) {
+    if (std::isfinite(factor) && factor >= 0.0f && factor <= 1.0f) integral_ *= factor;
+}
+
 // Tính một bước PID từ sai số hiện tại và khoảng thời gian dtSeconds.
 // Trả về output = P + I + D đã giới hạn; valid = false (và reset) nếu đầu vào
 // hoặc hệ số không hợp lệ (NaN, dt ngoài 1 ms..1 s, hệ số âm...).

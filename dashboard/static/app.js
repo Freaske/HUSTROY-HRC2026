@@ -1,11 +1,13 @@
 "use strict";
 
 const $ = (selector) => document.querySelector(selector);
-const MAX_DUTY = 200;          // MAX_SPEED in include/config.h
-const REVERSE_LIMIT = 80;      // LINE_REVERSE_PWM_LIMIT in include/line_follow.h
+const MAX_DUTY = 250;          // MAX_SPEED in include/config.h
+const REVERSE_LIMIT = 165;     // LINE_REVERSE_PWM_LIMIT in include/config.h
 const FOLLOW_STATES = { TRACKING: "đang bám vạch", SEARCH: "đang xoay tìm vạch", RECOVER: "vừa bắt lại vạch", AMBIGUOUS: "vạch mơ hồ" };
 const MODE_NAMES = { MOTOR_TEST: "thử motor", SENSOR_TEST: "đọc cảm biến", LINE_FOLLOW: "bám line", RIGHT_LINE: "thử bánh phải" };
 const STOP_REASONS = {
+  FINISH_BOX: "Về đích (ô Finish)", FINISH_MARKER: "Về đích (vạch đích)",
+  START_LINE_NOT_FOUND: "Không thấy vạch xuất phát",
   LINE_LOST_TIMEOUT: "Mất vạch", LINE_AMBIGUOUS: "Vạch mơ hồ", RUN_TIMEOUT: "Hết giờ", EMERGENCY_COMMAND: "Bấm Dừng xe",
   BOOT_STOP: "Nút BOOT", STOP: "Lệnh STOP", DISARM: "Lệnh DISARM", SENSOR_FAULT: "Lỗi cảm biến", STALE_CONTROL: "Trễ nhịp điều khiển",
   MOTOR_FAULT: "Lỗi motor", MODE_CHANGE: "Đổi chế độ", BAD_COMMAND: "Lệnh sai",
@@ -49,6 +51,7 @@ async function loadPorts() {
 
 function renderStatus() {
   const s = S.state;
+  const digital = s.sensorInput === "DIGITAL_DO";
   $("#connect").textContent = s.connected ? "Ngắt kết nối" : "Kết nối";
   $("#port").disabled = !!s.connected;
   if (!s.connected) {
@@ -56,6 +59,7 @@ function renderStatus() {
   } else {
     const parts = [`<strong>${s.port}</strong>`];
     if (s.mode) parts.push(`chế độ ${MODE_NAMES[s.mode] || s.mode}`);
+    if (digital) parts.push("cảm biến DO");
     if (s.armed === true) parts.push("đã ARM");
     if (s.armed === false) parts.push("chưa ARM");
     if (s.auto === "countdown") parts.push("tự chạy: đang đếm ngược");
@@ -64,6 +68,8 @@ function renderStatus() {
   }
   const motor = s.connected && s.mode === "MOTOR_TEST";
   document.querySelectorAll(".hold, [data-wizard]").forEach((b) => { b.disabled = !motor; });
+  $("#analog-calibration").hidden = digital;
+  $("#digital-sensors").hidden = !digital;
   $("#ff-now").textContent = s.params?.FF?.replace("/", " / ") || "gõ GET hoặc vào chế độ thử motor để xem";
 }
 
@@ -104,7 +110,8 @@ function renderTrack() {
   const stale = !f || performance.now() - S.frameAt > 1500;
   $("#track").classList.toggle("stale", stale);
   if (!f) return;
-  const cal = S.state.cal;
+  const digital = S.state.sensorInput === "DIGITAL_DO";
+  const cal = digital ? null : S.state.cal;
   const tape = track.tape;
   const ambiguous = f.signal && !f.posValid;
   tape.classList.toggle("ambiguous", ambiguous);
@@ -115,7 +122,7 @@ function renderTrack() {
     let level = f.norm?.[i];
     if (level === undefined && cal) level = (raw - cal.white[i]) / Math.max(1, cal.black[i] - cal.white[i]);
     track.fills[i].setAttribute("r", (18 * Math.min(1, Math.max(0, level || 0))).toFixed(1));
-    const height = 92 * Math.min(1, raw / 4095);
+    const height = 92 * Math.min(1, Math.max(0, raw) / (digital ? 1 : 4095));
     track.bars[i].setAttribute("y", 214 - height);
     track.bars[i].setAttribute("height", height);
     track.labels[i].textContent = raw;
@@ -220,7 +227,7 @@ const speed = () => +$("#speed").value;
 const clampDuty = (value) => Math.max(-MAX_DUTY, Math.min(MAX_DUTY, Math.round(value)));
 const DRIVES = {
   forward: () => [speed(), speed()], back: () => [-speed(), -speed()],
-  left: () => [-speed(), speed()], right: () => [speed(), -speed()],
+  left: () => [5, speed()], right: () => [speed(), -speed()],
   sliders: () => [+$("#left").value, +$("#right").value],
 };
 let drive = null;
@@ -386,7 +393,7 @@ $("#cal-apply").addEventListener("click", () => { if (S.calCommand) send(S.calCo
 $("#cal-reset").addEventListener("click", async () => { await api("/api/calibration/reset", {}).catch(toast); buildSteps(); });
 $("#sensor-mode").addEventListener("click", async () => {
   await api("/api/stop", {}).catch(toast);
-  send("MODE SENSOR_TEST", "TRACE=1", "CAL?");
+  send("MODE SENSOR_TEST", "TRACE=1", "STATUS", "CAL?");
 });
 
 // ---- runs --------------------------------------------------------------------------------

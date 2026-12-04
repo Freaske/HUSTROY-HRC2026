@@ -27,6 +27,8 @@ public:
     void configure(PidSettings settings);
     // Xóa tích phân và sai số trước.
     void reset();
+    // Giảm dần tích phân khi xe chạy ổn định trên đường thẳng.
+    void decayIntegral(float factor);
     // Tính một bước PID từ sai số và dt (giây).
     PidResult update(float error, float dtSeconds);
     // Use a caller-filtered error rate and include trim in the output limit.

@@ -60,7 +60,7 @@ h2 { margin: 0; font-size: 17px; line-height: 1.35; }
 .run-state[data-state="success"] { color: #166245; background: #e0f5eb; }
 .run-state[data-state="stopped"] { color: #943526; background: #fbe9e3; }
 .canvas-wrap { border: 1px solid #d5dfec; background: #f7f9fc; border-radius: 8px; overflow: hidden; }
-canvas { display: block; width: 100%; height: auto; aspect-ratio: 1320 / 620; }
+canvas { display: block; max-width: 100%; max-height: 72vh; width: auto; height: auto; margin: 0 auto; }
 .board-guide { display: flex; gap: 8px 19px; flex-wrap: wrap; padding: 10px 1px 12px; color: var(--muted); font-size: 12px; }
 .board-guide span:not([hidden]) { display: inline-flex; gap: 6px; align-items: center; }
 .board-guide i { display: inline-block; width: 17px; border-top: 2px solid currentColor; }

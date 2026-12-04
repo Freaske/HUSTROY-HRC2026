@@ -116,6 +116,24 @@ void runLineV5LogicChecks() {
         return observeLine(interpretSensorRaw(raw, SensorInputMode::ANALOG_AO, SENSOR_ANALOG_THRESHOLDS,
                                               false, true), SensorInputMode::ANALOG_AO, LINE_BENCH_CALIBRATION);
     };
+    const LineCalibration weak{{{209, 228, 234, 230, 272}}, {{304, 350, 342, 357, 2273}},
+                               {{251, 267, 274, 278, 731}}, {{-2, -1, 0, 1, 2}}};
+    assert(lineCalibrationValid(weak));
+    auto noisy = weak;
+    noisy.floor[0] = 260;
+    assert(!lineCalibrationValid(noisy));
+    const auto weakSample = [&](const std::array<int, SENSOR_COUNT>& raw) {
+        return observeLine(interpretSensorRaw(raw, SensorInputMode::ANALOG_AO, SENSOR_ANALOG_THRESHOLDS,
+                                              false, true), SensorInputMode::ANALOG_AO, weak);
+    };
+    assert(weakSample(weak.white).reading == LineReading::Missing);
+    for (std::size_t i = 0; i < SENSOR_COUNT; ++i) {
+        auto onLine = weak.white;
+        onLine[i] = weak.black[i];
+        const auto observed = weakSample(onLine);
+        assert(observed.reading == LineReading::Position && observed.black[i] &&
+               observed.position == weak.coordinates[i]);
+    }
     const auto white = LINE_BENCH_CALIBRATION.white;
     auto raw = white;
     raw[2] = 590; // Historical S3 false positive with the legacy 572-count threshold.
@@ -164,6 +182,424 @@ void runLineV5LogicChecks() {
     for (unsigned i = 0; i < LINE_SETTLE_US / LINE_PERIOD_US; ++i) result = tick(center);
     assert(result.state == FollowState::Tracking && result.base < settings.speed);
     assert(follow.update(center, settings, now + LINE_STALE_US, LINE_STALE_US).fault);
+
+    if (SENSOR_INPUT_MODE == SensorInputMode::DIGITAL_DO) {
+        LineFollower digitalFollow;
+        unsigned digitalNow = 0;
+        const auto digitalTick = [&](const LineObservation& line) {
+            digitalNow += LINE_PERIOD_US;
+            return digitalFollow.update(line, settings, digitalNow, LINE_PERIOD_US);
+        };
+        const auto digitalSample = [](const std::array<int, SENSOR_COUNT>& raw) {
+            return observeLine(interpretSensorRaw(raw, SensorInputMode::DIGITAL_DO, {}, false, true),
+                               SensorInputMode::DIGITAL_DO, LINE_BENCH_CALIBRATION);
+        };
+        const auto leftEdge = digitalSample(INVERT_PID_ERROR ? std::array<int, SENSOR_COUNT>{0,0,0,1,1} :
+                                                              std::array<int, SENSOR_COUNT>{1,1,0,0,0});
+        const auto rightEdge = digitalSample(INVERT_PID_ERROR ? std::array<int, SENSOR_COUNT>{1,1,0,0,0} :
+                                                               std::array<int, SENSOR_COUNT>{0,0,0,1,1});
+        const auto blank = digitalSample({0,0,0,0,0});
+        digitalTick(leftEdge); // One trustworthy outer pair is enough to remember the bend.
+        result = digitalTick(blank);
+        assert(result.state == FollowState::Search && result.left == LINE_LEFT_INNER_PWM && result.right > result.left);
+        const unsigned lostAt = digitalNow;
+        while (digitalNow - lostAt <= LINE_PRIMARY_SEARCH_US) result = digitalTick(blank);
+        assert(result.left == LINE_LEFT_INNER_PWM && result.right > result.left);
+        while (digitalNow - lostAt <= LINE_DO_EDGE_SEARCH_US) result = digitalTick(blank);
+        assert(result.left > 0 && result.right < 0); // Secondary search can still reverse the right wheel.
+
+        digitalTick(leftEdge);
+        digitalTick(rightEdge);
+        result = digitalTick(leftEdge);
+        assert(result.state == FollowState::Recover && result.base == 0);
+        digitalTick(leftEdge);
+        result = digitalTick(leftEdge);
+        assert(result.state == FollowState::Recover && result.base > 0);
+
+        // 1. DO sharp corner patterns vs true ambiguous patterns
+        const auto checkCorner = [&](const std::array<int, SENSOR_COUNT>& bits, int expectedSign, float minMag) {
+            const auto obs = digitalSample(bits);
+            const float expectedPos = INVERT_PID_ERROR ? -obs.position : obs.position;
+            assert(obs.reading == LineReading::Position && obs.outer && obs.sharpCorner);
+            assert(expectedPos * expectedSign > 0 && std::abs(obs.position) >= minMag);
+        };
+        const int dirRight = INVERT_PID_ERROR ? -1 : 1;
+        checkCorner({1,1,1,1,0}, -dirRight, 1.9f);
+        checkCorner({0,1,1,1,1}, dirRight, 1.9f);
+        checkCorner({1,1,1,0,0}, -dirRight, 1.7f);
+        checkCorner({0,0,1,1,1}, dirRight, 1.7f);
+        checkCorner({1,0,1,0,0}, -dirRight, 1.7f);
+        checkCorner({0,0,1,0,1}, dirRight, 1.7f);
+        checkCorner({1,0,1,1,0}, -dirRight, 1.7f);
+        checkCorner({0,1,1,0,1}, dirRight, 1.7f);
+        checkCorner({1,0,0,1,0}, -dirRight, 1.7f);
+        checkCorner({0,1,0,0,1}, dirRight, 1.7f);
+        assert(digitalSample({1,1,1,1,1}).reading == LineReading::Ambiguous);
+        assert(digitalSample({1,0,0,0,1}).reading == LineReading::Ambiguous);
+        assert(digitalSample({0,1,0,1,0}).reading == LineReading::Ambiguous);
+
+        // 2. DO inter-sensor gap bridging (01000 -> 00000 for < LINE_DO_GAP_BRIDGE_US -> 10000)
+        LineFollower gapFollow;
+        unsigned gapNow = 0;
+        const auto gapTick = [&](const LineObservation& line) {
+            gapNow += LINE_PERIOD_US;
+            return gapFollow.update(line, settings, gapNow, LINE_PERIOD_US);
+        };
+        const auto leftInner = digitalSample(INVERT_PID_ERROR ? std::array<int, SENSOR_COUNT>{0,0,0,1,0} :
+                                                                std::array<int, SENSOR_COUNT>{0,1,0,0,0});
+        const auto centerDigital = digitalSample({0,0,1,0,0});
+        for (int i = 0; i < 6; ++i) gapTick(centerDigital);
+        result = gapTick(leftInner);
+        assert(result.state == FollowState::Tracking);
+        const unsigned gapStart = gapNow;
+        while (gapNow - gapStart + LINE_PERIOD_US < LINE_DO_GAP_BRIDGE_US) {
+            result = gapTick(blank);
+            assert(result.state == FollowState::Tracking);
+            assert(result.right > result.left);
+        }
+        result = gapTick(leftEdge);
+        assert(result.state == FollowState::Tracking && result.d != 0);
+        // Prolonged blank escalates to Search
+        while (gapNow - gapStart < LINE_DO_GAP_BRIDGE_US + 3 * LINE_PERIOD_US) {
+            result = gapTick(blank);
+        }
+        assert(result.state == FollowState::Search);
+
+        // 3. Dead-band steering anti-inversion with real FF={85,75,85,75}/{65,60,65,60}, SPD=90, TRIM=4
+        auto floorSettings = tuningParameters();
+        floorSettings.kp = PID_KP;
+        floorSettings.kd = PID_KD;
+        floorSettings.speed = 90;
+        floorSettings.trim = 4;
+        floorSettings.start = {{85, 75, 85, 75}};
+        floorSettings.sustain = {{65, 60, 65, 60}};
+        LineFollower floorFollow;
+        unsigned floorNow = 0;
+        const auto floorTick = [&](const LineObservation& line) {
+            floorNow += LINE_PERIOD_US;
+            return floorFollow.update(line, floorSettings, floorNow, LINE_PERIOD_US);
+        };
+        result = floorTick(centerDigital);
+        assert(result.left >= 0 && !(result.left > 0 && result.right == 0));
+        for (int i = 0; i < 15; ++i) {
+            result = floorTick(centerDigital);
+            assert(result.left >= 0 && !(result.left > 0 && result.right == 0));
+        }
+        const std::array<std::array<int, SENSOR_COUNT>, 3> leftPatterns{{
+            {0,1,0,0,0}, {1,0,0,0,0}, {1,1,1,1,0}
+        }};
+        for (const auto& pat : leftPatterns) {
+            const auto obs = digitalSample(pat);
+            for (int i = 0; i < 10; ++i) {
+                result = floorTick(obs);
+                assert(result.left >= 0);
+                assert(result.right > result.left);
+            }
+        }
+        const std::array<std::array<int, SENSOR_COUNT>, 3> rightPatterns{{
+            {0,0,0,1,0}, {0,0,0,0,1}, {0,1,1,1,1}
+        }};
+        for (const auto& pat : rightPatterns) {
+            const auto obs = digitalSample(pat);
+            for (int i = 0; i < 10; ++i) {
+                result = floorTick(obs);
+                assert(result.left >= 0);
+                assert(result.left > result.right);
+            }
+        }
+
+        // 4. High-speed curve braking (SPD=170)
+        auto fastSettings = floorSettings;
+        fastSettings.speed = 170;
+        LineFollower fastFollow;
+        unsigned fastNow = 0;
+        const auto fastTick = [&](const LineObservation& line) {
+            fastNow += LINE_PERIOD_US;
+            return fastFollow.update(line, fastSettings, fastNow, LINE_PERIOD_US);
+        };
+        for (int i = 0; i < 55; ++i) result = fastTick(centerDigital);
+        assert(result.base > 120.0f);
+        result = fastTick(digitalSample({1,0,0,0,0}));
+        assert(result.base <= 40.0f && result.left == LINE_LEFT_INNER_PWM && result.right > result.left);
+        for (int i = 0; i < 55; ++i) result = fastTick(centerDigital);
+        assert(result.base > 120.0f);
+        result = fastTick(digitalSample({0,0,0,0,1}));
+        assert(result.base <= 40.0f && result.left > result.right && result.right <= 0);
+        for (int i = 0; i < 55; ++i) result = fastTick(centerDigital);
+        assert(result.base > 120.0f);
+        result = fastTick(digitalSample({1,1,1,1,0}));
+        assert(result.base <= 28.0f && result.left == LINE_LEFT_INNER_PWM && result.right > result.left);
+
+        // 5. Reacquiring a right sharp corner after Search must never trigger PID_INVALID
+        fastTick(blank);
+        result = fastTick(digitalSample({0,1,1,1,1}));
+        assert(!result.fault && result.state == FollowState::Recover && result.left >= 0);
+        result = fastTick(digitalSample({0,0,1,0,1}));
+        assert(!result.fault && result.state == FollowState::Recover && result.left >= 0);
+
+        // 6. No double-lift jerk on centered 00100 with FF=85/65, TRIM=4
+        LineFollower straightFollow;
+        unsigned straightNow = 0;
+        const auto straightTick = [&](const LineObservation& line) {
+            straightNow += LINE_PERIOD_US;
+            return straightFollow.update(line, floorSettings, straightNow, LINE_PERIOD_US);
+        };
+        for (int i = 0; i < 40; ++i) {
+            result = straightTick(centerDigital);
+            assert(std::abs(result.left - result.right) <= 2 * floorSettings.trim + 2);
+        }
+
+        // 7. Progressive straightaway speed boost + early curve braking
+        for (int i = 0; i < 90; ++i) result = straightTick(centerDigital);
+        assert(result.base >= 110.0f && result.base <= MAX_SPEED - 10);
+        result = straightTick(digitalSample({0,1,0,0,0}));
+        assert(result.base <= 75.0f && result.right > result.left);
+        result = straightTick(digitalSample({1,0,0,0,0}));
+        assert(result.base <= 42.0f && result.left == LINE_LEFT_INNER_PWM && result.right > result.left);
+
+        // 8. Center integral bleed-off on straightaways
+        LineFollower bleedFollow;
+        unsigned bleedNow = 0;
+        const auto bleedTick = [&](const LineObservation& line) {
+            bleedNow += LINE_PERIOD_US;
+            return bleedFollow.update(line, floorSettings, bleedNow, LINE_PERIOD_US);
+        };
+        for (int i = 0; i < 40; ++i) result = bleedTick(digitalSample({0,1,0,0,0}));
+        assert(result.i < -0.5f);
+        for (int i = 0; i < 60; ++i) result = bleedTick(centerDigital);
+        assert(std::abs(result.i) < 0.25f);
+
+        // 9. HRC2026-c7 SPD=150 profile: launch guard (<900 ms), boost to 175, tight 15 ms dead-zone bridge, R500 rolling, branch vs corners
+        auto hrcSettings = floorSettings;
+        hrcSettings.speed = 150;
+        hrcSettings.kp = PID_KP;
+        hrcSettings.kd = PID_KD;
+        hrcSettings.trim = LINE_FOLLOW_STEER_TRIM;
+        LineFollower hrcFollow;
+        unsigned hrcNow = 0;
+        const auto hrcTick = [&](const LineObservation& line) {
+            hrcNow += LINE_PERIOD_US;
+            return hrcFollow.update(line, hrcSettings, hrcNow, LINE_PERIOD_US);
+        };
+        for (int i = 0; i < 100; ++i) result = hrcTick(centerDigital);
+        assert(result.base >= 148.0f && result.base <= 151.0f);
+        for (int i = 0; i < 160; ++i) result = hrcTick(centerDigital);
+        assert(result.base >= 170.0f && result.base <= 175.0f);
+        // Brief center 00000 dead-zone (15 ms at high speed) stays Tracking instead of dropping to Search
+        result = hrcTick(leftInner);
+        for (int i = 0; i < 15; ++i) result = hrcTick(centerDigital);
+        for (int i = 0; i < 3; ++i) {
+            result = hrcTick(blank);
+            assert(!result.fault && result.state == FollowState::Tracking && result.left > 0 && result.right > 0);
+        }
+        result = hrcTick(centerDigital);
+        assert(result.state == FollowState::Tracking);
+        // R500 smooth curve (00010): keeps both wheels rolling faster instead of hard inner cut
+        for (int i = 0; i < 20; ++i) result = hrcTick(digitalSample({0,0,0,1,0}));
+        assert(result.base >= 105.0f && result.left > result.right && result.right > 0);
+        // T-junction: 00111 for < 55 ms holds straight without trim and returns cleanly to Tracking on 00100
+        for (int i = 0; i < 30; ++i) result = hrcTick(centerDigital);
+        for (int i = 0; i < 5; ++i) {
+            result = hrcTick(digitalSample({0,0,1,1,1}));
+            assert(result.state == FollowState::Tracking && result.left == result.right && result.right > 0);
+        }
+        result = hrcTick(centerDigital);
+        assert(result.state == FollowState::Tracking);
+        // Left 90-degree corner: 11100 turns left immediately (not treated as a straight T-junction)
+        for (int i = 0; i < 15; ++i) result = hrcTick(centerDigital);
+        result = hrcTick(digitalSample({1,1,1,0,0}));
+        assert(result.left == LINE_LEFT_INNER_PWM && result.right >= 185);
+        // 90-degree corner: 00111 5 ticks -> blank enters brisk right Search
+        for (int i = 0; i < 30; ++i) result = hrcTick(centerDigital);
+        for (int i = 0; i < 5; ++i) result = hrcTick(digitalSample({0,0,1,1,1}));
+        for (int i = 0; i < 4; ++i) result = hrcTick(blank);
+        assert(result.state == FollowState::Search && result.left >= 150 && result.right <= -135 && result.right >= -LINE_REVERSE_PWM_LIMIT);
+        // Right sharp corner 01111 pivots with torque without losing control
+        for (int i = 0; i < 12; ++i) result = hrcTick(centerDigital);
+        result = hrcTick(digitalSample({0,1,1,1,1}));
+        assert(result.base <= 88.0f && result.left >= 150 && result.left <= 180 && result.right == 0);
+        // Left inner 01000 overcomes FF dead band cleanly
+        for (int i = 0; i < 12; ++i) result = hrcTick(centerDigital);
+        result = hrcTick(leftInner);
+        assert(result.left == LINE_LEFT_INNER_PWM && result.right >= 145);
+
+        // 10. Finish detection by wide transverse black bar (FINISH_MARKER): ignored early, stops after lap budget
+        LineFollower markerEarly;
+        unsigned mNow = 0;
+        for (int i = 0; i < 20; ++i) { mNow += LINE_PERIOD_US; markerEarly.update(centerDigital, hrcSettings, mNow, LINE_PERIOD_US); }
+        FollowOutput mOut;
+        for (unsigned i = 0; i < LINE_AMBIGUITY_LIMIT_US / LINE_PERIOD_US + 2 && !mOut.fault; ++i) {
+            mNow += LINE_PERIOD_US;
+            mOut = markerEarly.update(digitalSample({1,1,1,1,1}), hrcSettings, mNow, LINE_PERIOD_US);
+        }
+        assert(mOut.fault && std::string(mOut.fault) == "LINE_AMBIGUOUS");
+
+        LineFollower markerLate;
+        mNow = 0;
+        for (unsigned i = 0; i < (LINE_FINISH_MARKER_MIN_RUN_US / LINE_PERIOD_US) + 30; ++i) {
+            mNow += LINE_PERIOD_US;
+            markerLate.update(centerDigital, hrcSettings, mNow, LINE_PERIOD_US);
+        }
+        mOut = {};
+        for (unsigned i = 0; i < (LINE_FINISH_MARKER_US / LINE_PERIOD_US) + 5 && !mOut.fault; ++i) {
+            mNow += LINE_PERIOD_US;
+            mOut = markerLate.update(digitalSample({1,1,1,1,1}), hrcSettings, mNow, LINE_PERIOD_US);
+        }
+        assert(mOut.fault && std::string(mOut.fault) == "FINISH_MARKER");
+
+        // 11. Finish detection by white Finish box (FINISH_BOX):
+        // 11a: Reject premature 00000 before R500 + top straight + final 90-deg corner (enters Search instead)
+        LineFollower boxPremature;
+        unsigned pNow = 0;
+        for (int i = 0; i < 1350; ++i) { // 6.75 s straight (Stage 0)
+            pNow += LINE_PERIOD_US;
+            boxPremature.update(centerDigital, hrcSettings, pNow, LINE_PERIOD_US);
+        }
+        FollowOutput pOut;
+        for (int i = 0; i < 12; ++i) {
+            pNow += LINE_PERIOD_US;
+            pOut = boxPremature.update(blank, hrcSettings, pNow, LINE_PERIOD_US);
+        }
+        assert(!pOut.fault && pOut.state == FollowState::Search);
+
+        // Even after R500 + top straight (Stage 2), blank BEFORE the final 90-deg corner must NOT finish
+        LineFollower boxStage2;
+        pNow = 0;
+        for (int i = 0; i < 840; ++i) { pNow += LINE_PERIOD_US; boxStage2.update(centerDigital, hrcSettings, pNow, LINE_PERIOD_US); }
+        for (int i = 0; i < 250; ++i) { pNow += LINE_PERIOD_US; boxStage2.update(digitalSample({0,0,0,1,0}), hrcSettings, pNow, LINE_PERIOD_US); }
+        for (int i = 0; i < 80; ++i) { pNow += LINE_PERIOD_US; boxStage2.update(centerDigital, hrcSettings, pNow, LINE_PERIOD_US); }
+        for (int i = 0; i < 12; ++i) {
+            pNow += LINE_PERIOD_US;
+            pOut = boxStage2.update(blank, hrcSettings, pNow, LINE_PERIOD_US);
+        }
+        assert(!pOut.fault && pOut.state == FollowState::Search);
+
+        // 11b: Full 3-stage course -> glides straight at >= 85 PWM to center of Finish box and stops; cancels if line returns
+        const auto runFullCourse = [&](LineFollower& follower, unsigned& now) {
+            now = 0;
+            for (int i = 0; i < 840; ++i) { now += LINE_PERIOD_US; follower.update(centerDigital, hrcSettings, now, LINE_PERIOD_US); }
+            for (int i = 0; i < 240; ++i) { now += LINE_PERIOD_US; follower.update(digitalSample({0,0,0,1,0}), hrcSettings, now, LINE_PERIOD_US); }
+            for (int i = 0; i < 80; ++i) { now += LINE_PERIOD_US; follower.update(centerDigital, hrcSettings, now, LINE_PERIOD_US); }
+            for (int i = 0; i < 24; ++i) { now += LINE_PERIOD_US; follower.update(digitalSample({0,0,0,0,1}), hrcSettings, now, LINE_PERIOD_US); }
+            for (int i = 0; i < 65; ++i) { now += LINE_PERIOD_US; follower.update(centerDigital, hrcSettings, now, LINE_PERIOD_US); }
+        };
+        LineFollower boxCancel;
+        unsigned bNow = 0;
+        runFullCourse(boxCancel, bNow);
+        FollowOutput bOut;
+        for (int i = 0; i < 20; ++i) {
+            bNow += LINE_PERIOD_US;
+            bOut = boxCancel.update(blank, hrcSettings, bNow, LINE_PERIOD_US);
+            assert(!bOut.fault && bOut.state == FollowState::Tracking &&
+                   std::abs(bOut.left - bOut.right) <= 2 * hrcSettings.trim + 2 &&
+                   bOut.left >= 80 && bOut.right >= 80);
+        }
+        bNow += LINE_PERIOD_US;
+        bOut = boxCancel.update(centerDigital, hrcSettings, bNow, LINE_PERIOD_US);
+        assert(!bOut.fault && bOut.state == FollowState::Tracking);
+
+        LineFollower boxStop;
+        bNow = 0;
+        runFullCourse(boxStop, bNow);
+        bOut = {};
+        const unsigned steadyTicks = (LINE_FINISH_BOX_BLANK_US - LINE_FINISH_BOX_DECEL_US) / LINE_PERIOD_US;
+        for (unsigned i = 0; i < (LINE_FINISH_BOX_BLANK_US / LINE_PERIOD_US) + 5 && !bOut.fault; ++i) {
+            bNow += LINE_PERIOD_US;
+            bOut = boxStop.update(blank, hrcSettings, bNow, LINE_PERIOD_US);
+            if (!bOut.fault && i < steadyTicks - 1) assert(bOut.left >= 80 && bOut.right >= 80);
+        }
+        assert(bOut.fault && std::string(bOut.fault) == "FINISH_BOX");
+
+        // Slightly off-center 00010 entry at Stage 3 also enters Finish Box reliably
+        LineFollower boxOffset;
+        bNow = 0;
+        runFullCourse(boxOffset, bNow);
+        bNow += LINE_PERIOD_US;
+        boxOffset.update(digitalSample({0,0,0,1,0}), hrcSettings, bNow, LINE_PERIOD_US);
+        bOut = {};
+        for (unsigned i = 0; i < (LINE_FINISH_BOX_BLANK_US / LINE_PERIOD_US) + 5 && !bOut.fault; ++i) {
+            bNow += LINE_PERIOD_US;
+            bOut = boxOffset.update(blank, hrcSettings, bNow, LINE_PERIOD_US);
+        }
+        assert(bOut.fault && std::string(bOut.fault) == "FINISH_BOX");
+
+        // 12. White START-box launch + 3.5 mm (0.35 cm) box border traversal & far-edge finish safety
+        LineFollower launchOk;
+        launchOk.enableStartLaunch();
+        unsigned lNow = 0;
+        FollowOutput lOut;
+        for (int i = 0; i < 40; ++i) {
+            lNow += LINE_PERIOD_US;
+            lOut = launchOk.update(blank, hrcSettings, lNow, LINE_PERIOD_US);
+            assert(!lOut.fault && lOut.state == FollowState::Tracking && lOut.base <= LINE_START_LAUNCH_PWM);
+        }
+        assert(lOut.left > 0 && lOut.right > 0 && std::abs(lOut.left - lOut.right) <= 2 * hrcSettings.trim + 2);
+        // Crossing the 3.5 mm START border (full or angled) stays straight instead of stopping or corner-pivoting
+        for (const auto& borderSample : {digitalSample({1,1,1,1,1}), digitalSample({0,1,1,1,1})}) {
+            lNow += LINE_PERIOD_US;
+            lOut = launchOk.update(borderSample, hrcSettings, lNow, LINE_PERIOD_US);
+            assert(!lOut.fault && lOut.state == FollowState::Tracking && lOut.left > 0 && lOut.right > 0);
+        }
+        for (int i = 0; i < 4; ++i) {
+            lNow += LINE_PERIOD_US;
+            lOut = launchOk.update(centerDigital, hrcSettings, lNow, LINE_PERIOD_US);
+            assert(!lOut.fault && lOut.state == FollowState::Tracking);
+        }
+        // Even if 00100 briefly touches before crossing the 3.5 mm START border (11111), it keeps going straight
+        for (int i = 0; i < 3; ++i) {
+            lNow += LINE_PERIOD_US;
+            lOut = launchOk.update(digitalSample({1,1,1,1,1}), hrcSettings, lNow, LINE_PERIOD_US);
+            assert(!lOut.fault && lOut.state == FollowState::Tracking && lOut.left > 0 && lOut.right > 0);
+        }
+        for (int i = 0; i < 4; ++i) {
+            lNow += LINE_PERIOD_US;
+            lOut = launchOk.update(centerDigital, hrcSettings, lNow, LINE_PERIOD_US);
+            assert(!lOut.fault && lOut.state == FollowState::Tracking);
+        }
+
+        LineFollower launchTimeout;
+        launchTimeout.enableStartLaunch();
+        lNow = 0;
+        lOut = {};
+        for (unsigned i = 0; i < (LINE_START_LAUNCH_LIMIT_US / LINE_PERIOD_US) + 5 && !lOut.fault; ++i) {
+            lNow += LINE_PERIOD_US;
+            lOut = launchTimeout.update(blank, hrcSettings, lNow, LINE_PERIOD_US);
+        }
+        assert(lOut.fault && std::string(lOut.fault) == "START_LINE_NOT_FOUND");
+
+        // 3.5 mm FINISH border (11111, 01111, 11100) after Stage 3 approach does not derail Finish Box entry
+        for (const auto& borderSample : {digitalSample({1,1,1,1,1}), digitalSample({0,1,1,1,1}), digitalSample({1,1,1,0,0})}) {
+            LineFollower boxBorder;
+            bNow = 0;
+            runFullCourse(boxBorder, bNow);
+            for (int i = 0; i < 3; ++i) {
+                bNow += LINE_PERIOD_US;
+                bOut = boxBorder.update(borderSample, hrcSettings, bNow, LINE_PERIOD_US);
+                assert(!bOut.fault && bOut.state == FollowState::Tracking &&
+                       bOut.left > 0 && bOut.right > 0 &&
+                       std::abs(bOut.left - bOut.right) <= 2 * hrcSettings.trim + 2);
+            }
+            bOut = {};
+            for (unsigned i = 0; i < (LINE_FINISH_BOX_BLANK_US / LINE_PERIOD_US) + 5 && !bOut.fault; ++i) {
+                bNow += LINE_PERIOD_US;
+                bOut = boxBorder.update(blank, hrcSettings, bNow, LINE_PERIOD_US);
+            }
+            assert(bOut.fault && std::string(bOut.fault) == "FINISH_BOX");
+        }
+
+        // Far-edge safety: after >= 220 ms inside the FINISH box, hitting the far 3.5 mm border stops immediately
+        LineFollower boxFarEdge;
+        bNow = 0;
+        runFullCourse(boxFarEdge, bNow);
+        for (int i = 0; i < 45; ++i) {
+            bNow += LINE_PERIOD_US;
+            bOut = boxFarEdge.update(blank, hrcSettings, bNow, LINE_PERIOD_US);
+            assert(!bOut.fault);
+        }
+        bNow += LINE_PERIOD_US;
+        bOut = boxFarEdge.update(digitalSample({1,1,1,1,1}), hrcSettings, bNow, LINE_PERIOD_US);
+        assert(bOut.fault && std::string(bOut.fault) == "FINISH_BOX");
+    }
 }
 
 void setPattern(const std::string& bits) {
@@ -352,14 +788,13 @@ void runSystemChecks(const std::string& scenario) {
         runUntil(true, AUTO_LINE_DETECT_SAMPLES + 10);
         assert(robot.armed && robot.mode == RobotMode::LINE_FOLLOW && modesAutoLineActive());
         for (int i = 0; i < 22; ++i) followTick();
-<<<<<<< Updated upstream
         expectSpeeds(tuningParameters().speed, tuningParameters().speed); // Wheels follow the line.
         setPattern("00010"); for (int i = 0; i < 12; ++i) followTick();
         assert(robot.running && robot.leftCommand > robot.rightCommand); // Line right -> turn right.
         setPattern("00100"); for (int i = 0; i < 12; ++i) followTick();
         // Line lost: stop, then wait; the line seen again starts the robot again.
         Serial.output.clear();
-        setPattern("00000"); runUntil(false, 60);
+        setPattern("00000"); runUntil(false, static_cast<int>(LINE_LOSS_LIMIT_US / LINE_PERIOD_US) + 30);
         assert(Serial.output.find("LINE_STOP REASON=LINE_LOST_TIMEOUT") != std::string::npos);
         staysStopped(50);
         assert(robot.armed && modesAutoLineActive());
@@ -391,34 +826,49 @@ void runSystemChecks(const std::string& scenario) {
         assert(!robot.running && std::string(robot.stopReason) == "SENSOR_FAULT"); expectStopped();
         setPattern("00100"); staysStopped(100);
         assert(!modesAutoLineActive() && !robot.armed);
-=======
-        expectSpeeds(BASE_SPEED, BASE_SPEED);
-        send("!"); expectStopped(); assert(!modesStatus().armed); send("\n");
-        warmup(); expectStopped();
         return;
     }
-    if (scenario == "system-autostart" || scenario == "system-autostart-cancel") {
-        assert(AUTO_START_ON_BOOT && LINE_AUTO_RESUME && SENSOR_INPUT_MODE == SensorInputMode::DIGITAL_DO);
-        expectStopped(); assert(!modesStatus().armed);
-        if (scenario == "system-autostart-cancel") {
-            send("\n");
-            step(AUTO_START_DELAY_MS * 2); warmup();
-            assert(!modesStatus().armed && modesStatus().mode == RobotMode::LINE_FOLLOW);
-            expectStopped();
-            return;
+    if (scenario == "system-power-on-launch") {
+        assert(POWER_ON_LAUNCH_ENABLED && !AUTO_LINE_MODE && SENSOR_INPUT_MODE == SensorInputMode::DIGITAL_DO);
+        const auto& robot = modesStatus();
+        // Case 1: Power on in white START box -> 2s countdown -> advances up to 1s -> stops if no line found
+        setPattern("00000");
+        for (unsigned long t = FOLLOW_MS; t < POWER_ON_LAUNCH_DELAY_MS; t += FOLLOW_MS) {
+            followTick(); expectStopped(); assert(!robot.armed && modesCountdownActive());
         }
-        step(AUTO_START_DELAY_MS - 1);
-        assert(!modesStatus().armed); expectStopped();
-        step(1);
-        assert(modesStatus().mode == RobotMode::LINE_FOLLOW && modesStatus().armed &&
-               modesStatus().running && modesStatus().paused);
-        expectStopped();
-        for (int i = 0; i < 25; ++i) followTick();
-        expectSpeeds(BASE_SPEED, BASE_SPEED);
-        send("STOP\n"); expectStopped();
-        for (int i = 0; i < 300; ++i) step(); // Never re-triggers after STOP.
-        assert(!modesStatus().running); expectStopped();
->>>>>>> Stashed changes
+        followTick();
+        assert(!modesCountdownActive() && robot.armed && robot.running); expectStopped();
+        for (int i = 0; i < 8; ++i) followTick();
+        assert(robot.running && robot.leftCommand > 0 && robot.rightCommand > 0);
+        for (unsigned i = 0; i < (LINE_START_LAUNCH_LIMIT_US / LINE_PERIOD_US) + 5 && robot.running; ++i) {
+            followTick();
+        }
+        assert(!robot.running && !robot.armed && std::string(robot.stopReason) == "START_LINE_NOT_FOUND");
+        for (int i = 0; i < 40; ++i) { followTick(); expectStopped(); }
+
+        // Case 2: Power on in white START box -> 2s countdown -> crosses 3.5 mm border -> finds line within 1s -> tracks!
+        modesInit(nowMs);
+        setPattern("00000");
+        for (unsigned long t = 0; t < POWER_ON_LAUNCH_DELAY_MS; t += FOLLOW_MS) followTick();
+        assert(robot.running && robot.armed);
+        for (int i = 0; i < 20; ++i) followTick();
+        assert(robot.running && robot.leftCommand > 0 && robot.rightCommand > 0);
+        setPattern("11111"); followTick(); followTick();
+        assert(robot.running);
+        setPattern("00100");
+        for (int i = 0; i < 10; ++i) followTick();
+        assert(robot.running && robot.leftCommand > 0 && robot.rightCommand > 0);
+
+        // Case 3: Pressing BOOT during the 2s power-on countdown cancels it cleanly
+        modesInit(nowMs);
+        for (unsigned long t = 0; t < 500; t += FOLLOW_MS) followTick();
+        assert(modesCountdownActive());
+        rawInputs[BOOT_START_BUTTON_PIN] = LOW; followTick(); step(MODE_BUTTON_DEBOUNCE_MS);
+        rawInputs[BOOT_START_BUTTON_PIN] = HIGH; followTick(); step(MODE_BUTTON_DEBOUNCE_MS);
+        assert(!modesCountdownActive() && !robot.running && !robot.armed);
+        for (unsigned long t = 0; t < POWER_ON_LAUNCH_DELAY_MS + 500; t += FOLLOW_MS) {
+            followTick(); expectStopped(); assert(!robot.running);
+        }
         return;
     }
     if (scenario == "system-button" || scenario == "system-held-button") {
@@ -458,11 +908,18 @@ void runSystemChecks(const std::string& scenario) {
     const int rightSign = INVERT_PID_ERROR ? -1 : 1;
     checkSteer("00010", rightSign);
     checkSteer("01000", -rightSign);
-    checkSteer("00001", rightSign);
-    const int sharpL = modesStatus().leftCommand, sharpR = modesStatus().rightCommand;
-    assert(std::min(sharpL, sharpR) <= 0 && std::min(sharpL, sharpR) >= -LINE_REVERSE_PWM_LIMIT);
-    checkSteer("10000", -rightSign);
-    expectSpeeds(sharpR, sharpL);
+    const auto checkSharpTurn = [&](const char* bits, int direction) {
+        startFollow();
+        checkSteer(bits, direction);
+        const auto& robot = modesStatus();
+        if (direction < 0) {
+            assert(robot.leftCommand == LINE_LEFT_INNER_PWM && robot.rightCommand > robot.leftCommand);
+        } else {
+            assert(robot.leftCommand > 0 && robot.rightCommand < 0 && robot.rightCommand >= -LINE_REVERSE_PWM_LIMIT);
+        }
+    };
+    checkSharpTurn("00001", rightSign);
+    checkSharpTurn("10000", -rightSign);
     send("MODE SENSOR_TEST\n"); expectStopped();
     send("ARM\nRUN\nLEFT 30\n"); expectStopped();
     assert(!modesStatus().armed && !modesStatus().running && modesStatus().mode == RobotMode::SENSOR_TEST);
@@ -493,13 +950,7 @@ void runSystemChecks(const std::string& scenario) {
         expectStopped(); // No trusted side from the centered run, or an ambiguous frame.
         for (unsigned elapsed = 1; elapsed < limit; ++elapsed) {
             followTick(); assert(modesStatus().running);
-<<<<<<< Updated upstream
-            const int search = std::min(tuningParameters().speed, LINE_SEARCH_PWM_LIMIT);
-            if (missing && elapsed == 3) expectSpeeds(-search, search);
-            if (missing && elapsed == 12) expectSpeeds(search, -search);
-=======
             expectStopped();
->>>>>>> Stashed changes
         }
         followTick();
         assert(!modesStatus().running && !modesStatus().armed);
@@ -507,7 +958,7 @@ void runSystemChecks(const std::string& scenario) {
         assert(std::string(modesStatus().stopReason) == (missing ? "LINE_LOST_TIMEOUT" : "LINE_AMBIGUOUS"));
         assert(Serial.output.find("LINE_STATS FW=") != std::string::npos);
         assert(Serial.output.find(missing ? "ZERO_EP=1" : "ZERO_EP=0") != std::string::npos);
-        assert(Serial.output.find(missing ? "MAX_ZERO_US=300000" : "MAX_ZERO_US=0") != std::string::npos);
+        assert(Serial.output.find(missing ? ("MAX_ZERO_US=" + std::to_string(LINE_LOSS_LIMIT_US)) : "MAX_ZERO_US=0") != std::string::npos);
         assert(Serial.output.find("LINE_TIMING N=") != std::string::npos);
         assert(Serial.output.find("BITS=" + bits + " RAW_OK=1") != std::string::npos);
         setPattern("00100"); warmup();
@@ -518,9 +969,10 @@ void runSystemChecks(const std::string& scenario) {
         startFollow();
         setPattern(direction < 0 ? "01000" : "00010"); followTick(); followTick();
         setPattern("00100"); followTick();
-        setPattern("00000"); for (int i = 0; i < 4; ++i) followTick();
+        setPattern("00000"); for (unsigned i = 0; i < (LINE_DO_CENTER_GAP_BRIDGE_US / LINE_PERIOD_US) + 3; ++i) followTick();
         const int search = std::min(tuningParameters().speed, LINE_SEARCH_PWM_LIMIT);
-        expectSpeeds(direction * rightSign * search, -direction * rightSign * search);
+        if (direction * rightSign < 0) expectSpeeds(LINE_LEFT_INNER_PWM, search);
+        else expectSpeeds(search, -search);
         setPattern("00100"); followTick(); expectStopped();
         for (unsigned i = 1; i < LINE_REACQUIRE_SAMPLES + 22; ++i) followTick();
         assert(modesStatus().running && modesStatus().error == 0);
@@ -568,8 +1020,28 @@ void runSystemChecks(const std::string& scenario) {
         setPattern("00000");
         pressBoot(); releaseBoot();
         assert(modesCountdownActive());
-        step(BOOT_START_COUNTDOWN_MS);
-        assert(!modesStatus().running && !modesStatus().armed); expectStopped();
+        if (SENSOR_INPUT_MODE == SensorInputMode::DIGITAL_DO) {
+            send("LIMIT=5000\n");
+            for (unsigned t = 0; t < BOOT_START_COUNTDOWN_MS / FOLLOW_MS; ++t) followTick();
+            assert(!modesCountdownActive() && modesStatus().running); expectStopped();
+            for (int i = 0; i < 8; ++i) followTick();
+            assert(modesStatus().running && modesStatus().leftCommand > 0 && modesStatus().rightCommand > 0);
+            while (modesStatus().running) followTick();
+            assert(!modesStatus().running && !modesStatus().armed &&
+                   std::string(modesStatus().stopReason) == "START_LINE_NOT_FOUND");
+            pressBoot(); releaseBoot();
+            for (unsigned t = 0; t < BOOT_START_COUNTDOWN_MS / FOLLOW_MS; ++t) followTick();
+            assert(modesStatus().running);
+            setPattern("11111"); followTick(); followTick();
+            assert(modesStatus().running);
+            setPattern("00100");
+            for (int i = 0; i < 8; ++i) followTick();
+            assert(modesStatus().running && modesStatus().leftCommand > 0 && modesStatus().rightCommand > 0);
+            send("DISARM\n"); expectStopped();
+        } else {
+            step(BOOT_START_COUNTDOWN_MS);
+            assert(!modesStatus().running && !modesStatus().armed); expectStopped();
+        }
         setPattern("00100");
         pressBoot(); releaseBoot();
         for (unsigned t = 0; t < BOOT_START_COUNTDOWN_MS / FOLLOW_MS; ++t) followTick();

@@ -77,7 +77,7 @@ class Robot:
         self.listeners_lock = threading.Lock()
         self.frames: deque = deque(maxlen=600)  # (monotonic time, raw tuple), ~12 s at 50 Hz
         self.state = {"connected": False, "port": None, "mode": None, "armed": None, "auto": None,
-                      "fw": None, "lineCal": None, "cal": None, "params": None}
+                      "fw": None, "sensorInput": None, "lineCal": None, "cal": None, "params": None}
         self.run_lines = None
         self.run_started = None
         self.calibration = {"white": None, "eyes": [None] * 5}
@@ -122,7 +122,7 @@ class Robot:
         port.open()
         self.port = port
         threading.Thread(target=self.read_loop, args=(port,), daemon=True).start()
-        self.set_state(connected=True, port=device, mode=None, armed=None, auto=None)
+        self.set_state(connected=True, port=device, mode=None, armed=None, auto=None, sensorInput=None)
 
     def disconnect(self):
         port, self.port = self.port, None
@@ -216,6 +216,8 @@ class Robot:
             changes["auto"] = "off"
         if line.startswith("FW=") or line.startswith("LINE_STATS"):
             changes["fw"] = fields.get("FW")
+        if "INPUT=" in line and (line.startswith("SENSORS BOARD=") or "ARMED=" in line):
+            changes["sensorInput"] = fields.get("INPUT")
         if "LINE_CAL=" in line:
             changes["lineCal"] = fields.get("LINE_CAL") == "1"
         if line.startswith("CAL=") and "WHITE=" in line:
@@ -258,6 +260,8 @@ class Robot:
 
     # ---- calibration (same maths and checks as scripts/line_trial.py calibrate) ----------
     def record_calibration(self, step, seconds=2.0):
+        if self.state.get("sensorInput") == "DIGITAL_DO":
+            raise ValueError("Đang đọc DO. Chỉnh ngưỡng bằng biến trở trên từng mắt.")
         if self.state.get("mode") != "SENSOR_TEST":
             raise ValueError("Bấm \"Xem cảm biến\" trước: xe phải ở chế độ đọc cảm biến.")
         time.sleep(0.3)  # Let the robot settle after the operator lets go.
@@ -274,6 +278,8 @@ class Robot:
         return {"step": step, "count": len(frames), "median": medians}
 
     def compute_calibration(self):
+        if self.state.get("sensorInput") == "DIGITAL_DO":
+            raise ValueError("Đang đọc DO. Chỉnh ngưỡng bằng biến trở trên từng mắt.")
         white, eyes = self.calibration["white"], self.calibration["eyes"]
         if not white or not all(eyes):
             raise ValueError("Ghi đủ 6 bước (giấy trắng và S1…S5) trước khi tính.")

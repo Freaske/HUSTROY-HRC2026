@@ -6,6 +6,7 @@ from collections import Counter
 import csv
 import gzip
 import json
+import math
 from pathlib import Path
 import re
 import statistics
@@ -90,8 +91,9 @@ def values(row, label):
 # calibrate: build a CAL=white/black/floor profile from a white hold + a sweep.
 # Mirrors lineCalibrationValid() and observeLine() in src/line_follow.cpp.
 ADC_MAX = 4095
+MIN_CONTRAST_ADC = 80  # LINE_MIN_CONTRAST_ADC in include/config.h
 COORDINATES = (-2, -1, 0, 1, 2)
-MIN_PEAK, MIN_MASS = 0.14, 0.21  # LINE_MIN_PEAK / LINE_MIN_MASS in include/line_follow.h
+MIN_PEAK, MIN_MASS = 0.14, 0.21  # LINE_MIN_PEAK / LINE_MIN_MASS in include/config.h
 
 
 def raw_frames(lines):
@@ -162,8 +164,8 @@ def calibration_problems(cal):
         span, background = b - w, f - w
         if not all(0 <= x <= ADC_MAX for x in (w, b, f)):
             problems.append(f"S{i + 1}: giá trị ngoài 0..4095")
-        elif span < 128:
-            problems.append(f"S{i + 1}: đen-trắng chỉ {span} (<128) — vạch chưa đi qua mắt này, "
+        elif span < MIN_CONTRAST_ADC:
+            problems.append(f"S{i + 1}: đen-trắng chỉ {span} (<{MIN_CONTRAST_ADC}) — vạch chưa đi qua mắt này, "
                             "mắt quá cao hoặc cảm biến hỏng")
         elif not 0 <= background < span // 2:
             problems.append(f"S{i + 1}: nền {background} >= nửa biên độ {span // 2} — nền sáng/nhiễu quá lớn")
@@ -257,8 +259,9 @@ def compute_step_calibration(white_frames, eye_frames):
         # Background of eye j: white paper, plus its reading while the line is two+ eyes away.
         far = [raw[j] for i in range(5) if abs(i - j) >= 2 for raw in eye_frames[i]]
         observed = max(white_max[j], percentile(far, 0.95) if far else white_max[j])
-        margin = max(30, 0.22 * (black[j] - white[j]))  # Room for paper/height variation.
-        floor.append(min(ADC_MAX, -(-int(observed + margin) // 10) * 10))
+        # Scale the margin per eye so the reserved background does not swallow a weak line.
+        margin = max(8, math.ceil(0.22 * (black[j] - white[j])))
+        floor.append(min(ADC_MAX, observed + margin))
     return white, black, floor
 
 

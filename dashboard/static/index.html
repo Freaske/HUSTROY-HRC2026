@@ -49,22 +49,22 @@
     <div class="columns">
       <div class="block">
         <h2>Lái bằng tay</h2>
-        <label class="slider">Tốc độ <output id="speed-out">120</output>
-          <input type="range" id="speed" min="20" max="200" step="5" value="120">
+        <label class="slider">Tốc độ <output id="speed-out">150</output>
+          <input type="range" id="speed" min="20" max="250" step="5" value="150">
         </label>
         <div class="pad" aria-label="Giữ để chạy">
           <button class="hold" data-drive="forward" style="grid-area: up">Tiến<kbd>↑</kbd></button>
-          <button class="hold" data-drive="left" style="grid-area: left">Xoay trái<kbd>←</kbd></button>
+          <button class="hold" data-drive="left" style="grid-area: left">Rẽ trái<kbd>←</kbd></button>
           <button class="hold" data-drive="right" style="grid-area: right">Xoay phải<kbd>→</kbd></button>
           <button class="hold" data-drive="back" style="grid-area: down">Lùi<kbd>↓</kbd></button>
         </div>
-        <p class="hint">Bấm nhanh để nhích 0,3 giây, giữ để chạy liên tục. Khi giữ, ô “Bánh trái / phải” ở trên phải hiện số; có số mà bánh không quay nghĩa là lực chưa đủ, nhất là khi xoay tại chỗ: tăng tốc độ.</p>
+        <p class="hint">Bấm nhanh để nhích 0,3 giây, giữ để chạy liên tục. Khi rẽ trái, bánh trái nhận mức 5 và bánh phải nhận tốc độ đã chọn.</p>
         <h3>Từng bánh</h3>
         <label class="slider">Bánh trái <output id="left-out">0</output>
-          <input type="range" id="left" min="-200" max="200" step="5" value="0">
+          <input type="range" id="left" min="-250" max="250" step="5" value="0">
         </label>
         <label class="slider">Bánh phải <output id="right-out">0</output>
-          <input type="range" id="right" min="-200" max="200" step="5" value="0">
+          <input type="range" id="right" min="-250" max="250" step="5" value="0">
         </label>
         <button class="hold wide" data-drive="sliders">Giữ để chạy theo 2 thanh trượt</button>
       </div>
@@ -96,10 +96,11 @@
 
   <section class="panel" id="panel-sensor" role="tabpanel" aria-labelledby="tab-sensor" hidden>
     <div class="lead">
-      <p>Xe đứng yên và gửi giá trị 5 mắt 50 lần mỗi giây lên dải sa bàn ở trên. Vạch mảnh trên mỗi cột là mức trắng, nền và đen đã lưu trong xe.</p>
+      <p>Xe đứng yên và gửi giá trị 5 mắt 50 lần mỗi giây lên dải sa bàn ở trên.</p>
       <button id="sensor-mode">Xem cảm biến</button>
     </div>
-    <div class="block">
+    <p id="digital-sensors" hidden>Chế độ DO hiển thị mức 0 hoặc 1. Chỉnh biến trở trên từng module để mắt đổi trạng thái khi vạch nằm dưới đầu đọc.</p>
+    <div class="block" id="analog-calibration">
       <h2>Hiệu chuẩn theo sa bàn</h2>
       <p class="hint">Làm lại khi đổi giấy, băng keo hoặc độ cao cảm biến. Mỗi bước: đặt xe, giữ yên, bấm Ghi (2 giây). S1 là mắt ngoài cùng bên trái khi nhìn theo hướng xe chạy.</p>
       <ol class="steps" id="cal-steps"></ol>

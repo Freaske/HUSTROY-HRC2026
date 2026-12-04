@@ -2,14 +2,9 @@
 // modes.cpp — "Bộ não" của robot: quản lý chế độ, an toàn và vòng điều khiển.
 // - Nhận lệnh qua Serial (HELP, STATUS, ARM, RUN, STOP, DISARM, !, MODE ...,
 //   LEFT/RIGHT/BOTH/SET n) và nút chọn chế độ (nếu bật).
-<<<<<<< Updated upstream
-// - LINE_FOLLOW chạy mỗi LINE_PERIOD_US (10 ms): đọc cảm biến -> observeLine
-//   -> LineFollower (PD V5) -> setMotorSpeeds() cho driver TB6612. Mất line quá
-//   300 ms, giao lộ/mơ hồ kéo dài, lỗi cảm biến hoặc hết LIMIT -> dừng + DISARM.
-=======
-// - Mỗi CONTROL_PERIOD_MS: đọc cảm biến; ở LINE_FOLLOW thì tính PID và đặt
-//   tốc độ motor. Mất line -> tìm vạch có giới hạn, hoặc chờ nếu LINE_AUTO_RESUME.
->>>>>>> Stashed changes
+// - LINE_FOLLOW chạy mỗi LINE_PERIOD_US (5 ms): đọc cảm biến -> observeLine
+//   -> LineFollower (PID V5) -> setMotorSpeeds() cho driver TB6612. Mất line quá
+//   650 ms, giao lộ/mơ hồ kéo dài, lỗi cảm biến hoặc hết LIMIT -> dừng + DISARM.
 // - Các khóa an toàn: phải ARM mới chạy, timeout thử motor, chặn khi vòng điều
 //   khiển bị trễ, lỗi cảm biến/motor -> dừng và DISARM.
 // - Nút BOOT (GPIO0): nhấn-thả khi đang dừng -> LINE_FOLLOW + ARM + đếm ngược
@@ -175,6 +170,8 @@ bool bootInhibitUntilRelease = false;
 unsigned long bootChangedAt = 0;
 bool bootCountdownActive = false;
 unsigned long bootCountdownStartedAt = 0;
+bool powerOnCountdownActive = false;
+unsigned long powerOnCountdownStartedAt = 0;
 
 // Chẩn đoán nguồn khi chạy bằng pin (không có laptop): lý do reset của vài lần khởi động gần
 // nhất (mới nhất trước) và lý do gần nhất chế độ tự bám line bị tắt, lưu trong NVS để đọc
@@ -285,6 +282,14 @@ void autoLineUpdate(unsigned long now) {
     }
 }
 
+void powerOnLaunchUpdate(unsigned long now) {
+    if (!powerOnCountdownActive) return;
+    if (now - powerOnCountdownStartedAt < POWER_ON_LAUNCH_DELAY_MS) return;
+    powerOnCountdownActive = false;
+    modesSelect(RobotMode::LINE_FOLLOW, now);
+    if (modesArm()) modesRun(now);
+}
+
 bool rightLineIsCentered(const SensorFrame& frame) {
     if (!frame.rawAvailable || !frame.active[CENTER_SENSOR] || frame.activeCount > 3) return false;
     if (SENSOR_INPUT_MODE != SensorInputMode::ANALOG_AO) return frame.activeCount == 1;
@@ -327,10 +332,12 @@ void printHelp() {
 
 // In trạng thái tổng quát: chế độ, ARM, RUN, motor, cảm biến, lý do dừng (lệnh STATUS).
 void printStatus() {
-    logf("MODE=%s ARMED=%d RUN=%d MOTOR=%s SENSORS=%s CAL=%d BIAS=%d STOP=%s LINE_CAL=%d AUTO=%d\n",
+    const char* input = SENSOR_INPUT_MODE == SensorInputMode::DIGITAL_DO ? "DIGITAL_DO" :
+                        SENSOR_INPUT_MODE == SensorInputMode::ANALOG_AO ? "ANALOG_AO" : "UNCONFIGURED";
+    logf("MODE=%s ARMED=%d RUN=%d MOTOR=%s SENSORS=%s CAL=%d BIAS=%d STOP=%s LINE_CAL=%d AUTO=%d INPUT=%s\n",
                   modeName(status.mode), status.armed, status.running, motorIsReady() ? "READY" : "DISABLED/FAULT",
                   sensorsIsReady() ? "RAW_READY" : "DISABLED", SENSOR_CALIBRATION_CONFIRMED,
-                  SENSOR_DISCONNECT_BIAS_CONFIRMED, status.stopReason, lineCalibrationApplied(), autoLine);
+                  SENSOR_DISCONNECT_BIAS_CONFIRMED, status.stopReason, lineCalibrationApplied(), autoLine, input);
     // Configuration/request diagnostics, NOT measured voltage or wheel motion.
     logf("FW=%s LED=GPIO%u DOUBLE_BLINK PWM=%u-bit/%luHz "
                   "A(PWM/IN1/IN2)=%d/%d/%d B=%d/%d/%d STBY=%d L_REQ=%d R_REQ=%d TRIM=%d\n",
@@ -415,10 +422,12 @@ void printProfile() {
     char settings[192], cal[192];
     tuningCommand("GET", false, settings, sizeof(settings));
     tuningCommand("CAL?", false, cal, sizeof(cal));
-    logf("LINE_CFG FW=%s PERIOD_US=%u LOSS_US=%u BRIDGE_US=0 AMBIG_US=%u SETTLE_US=%u "
+    logf("LINE_CFG FW=%s PERIOD_US=%u LOSS_US=%u BRIDGE_US=%u AMBIG_US=%u SETTLE_US=%u "
          "SEARCH_SWITCH_US=%u SEARCH_PWM=%d REV_PWM=%d REACQ=%u D_TAU=%.3f PEAK=%.2f MASS=%.2f %s\n",
-         FIRMWARE_ID, LINE_PERIOD_US, LINE_LOSS_LIMIT_US, LINE_AMBIGUITY_LIMIT_US,
-         LINE_SETTLE_US, LINE_PRIMARY_SEARCH_US, LINE_SEARCH_PWM_LIMIT, LINE_REVERSE_PWM_LIMIT,
+         FIRMWARE_ID, LINE_PERIOD_US, LINE_LOSS_LIMIT_US,
+         SENSOR_INPUT_MODE == SensorInputMode::DIGITAL_DO ? LINE_DO_GAP_BRIDGE_US : 0u,
+         LINE_AMBIGUITY_LIMIT_US, LINE_SETTLE_US, LINE_PRIMARY_SEARCH_US,
+         LINE_SEARCH_PWM_LIMIT, LINE_REVERSE_PWM_LIMIT,
          LINE_REACQUIRE_SAMPLES, LINE_DERIVATIVE_TAU_S, LINE_MIN_PEAK, LINE_MIN_MASS, settings);
     logf("LINE_CAL INVERT=%d STEER_INVERT=%d MOTOR=%d,%d,%d %s\n", INVERT_LINE_SENSOR,
          INVERT_PID_ERROR, LEFT_MOTOR_IS_CHANNEL_A, INVERT_LEFT_MOTOR, INVERT_RIGHT_MOTOR, cal);
@@ -586,6 +595,7 @@ void pollSerial() {
         if (c != '\r' && c != '\n' && c != '\t' && (c < 32 || c > 126)) continue;
         // An operator at the keyboard takes over: no automatic restarts behind their back.
         if (autoLine && c != '\r' && c != '\n') autoLineStop("SERIAL");
+        if (powerOnCountdownActive && c != '\r' && c != '\n') powerOnCountdownActive = false;
         if (c == '!') {
             modesDisarm("EMERGENCY_COMMAND");
             commandLength = 0;
@@ -632,7 +642,7 @@ void pollButton(unsigned long now) {
 void pollBootButton(unsigned long now) {
     if (!BOOT_START_BUTTON_ENABLED) return;
     const bool high = digitalRead(BOOT_START_BUTTON_PIN) == HIGH;
-    if (!high && (status.running || bootCountdownActive || autoLine)) {
+    if (!high && (status.running || bootCountdownActive || powerOnCountdownActive || autoLine)) {
         modesDisarm("BOOT_STOP"); // Stop the wheels before the auto-off note is written to flash.
         autoLineStop("BOOT");
         bootCandidate = bootStable = false;
@@ -660,7 +670,7 @@ void pollBootButton(unsigned long now) {
             if (modesArm()) {
                 bootCountdownActive = true;
                 bootCountdownStartedAt = now;
-                logf("BOOT_START: countdown %lu ms; keep line centered.\n", BOOT_START_COUNTDOWN_MS);
+                logf("BOOT_START: countdown %lu ms; ready to launch.\n", BOOT_START_COUNTDOWN_MS);
             }
         }
     }
@@ -683,7 +693,7 @@ const char* modeName(RobotMode mode) {
 }
 // Trả về trạng thái hiện tại của robot (chỉ đọc).
 const RobotStatus& modesStatus() { return status; }
-bool modesCountdownActive() { return bootCountdownActive || autoLineCountdown; }
+bool modesCountdownActive() { return bootCountdownActive || autoLineCountdown || powerOnCountdownActive; }
 bool modesAutoLineActive() { return autoLine && !autoLineCountdown; }
 void modesAutoLine(bool enable, unsigned long now) {
     if (!enable) autoLineStop("COMMAND");
@@ -695,6 +705,7 @@ void modesStop(const char* reason) {
     const bool wasRunning = status.running;
     const unsigned stopped = micros();
     bootCountdownActive = false;
+    powerOnCountdownActive = false;
     bootArmedForStart = false;
     motorStop();
     if (BOOT_START_BUTTON_ENABLED && bootButtonInitialized && digitalRead(BOOT_START_BUTTON_PIN) == LOW)
@@ -768,13 +779,17 @@ bool modesRun(unsigned long now) {
         return false;
     }
     const bool rightLineMode = status.mode == RobotMode::RIGHT_LINE;
+    const bool allowWhiteStart = !rightLineMode && status.mode == RobotMode::LINE_FOLLOW &&
+                                 SENSOR_INPUT_MODE == SensorInputMode::DIGITAL_DO &&
+                                 observation.reading == LineReading::Missing;
     const bool lineReady = rightLineMode ? rightLineIsCentered(status.sensors) :
         status.mode == RobotMode::LINE_FOLLOW && SENSOR_CALIBRATION_CONFIRMED &&
         SENSOR_DISCONNECT_BIAS_CONFIRMED &&
         (SENSOR_INPUT_MODE != SensorInputMode::ANALOG_AO || lineCalibrationApplied()) &&
-        sampleRevision == lineCalibrationRevision() && lineStartReady();
+        sampleRevision == lineCalibrationRevision() && (lineStartReady() || allowWhiteStart);
+    const bool samplesReady = allowWhiteStart || validSamples >= LINE_START_VALID_SAMPLES;
     if (!status.armed || !motorIsReady() || !sensorsIsReady() || !lineReady ||
-        now - status.sensors.sampledAt > CONTROL_MAX_GAP_MS || validSamples < LINE_START_VALID_SAMPLES) {
+        now - status.sensors.sampledAt > CONTROL_MAX_GAP_MS || !samplesReady) {
         const unsigned heldSamples = validSamples;
         modesDisarm("RUN_BLOCKED");
         logf("BLOCKED: %s needs ARM and stable line (LINE_CAL=%d CONF=%.2f SAMPLES=%u/%u).\n",
@@ -785,6 +800,7 @@ bool modesRun(unsigned long now) {
         printProfile(); // Print run metadata while wheel outputs are still disabled.
         stats = RunStats{};
         follower = LineFollower{};
+        if (allowWhiteStart) follower.enableStartLaunch();
         followOutput = FollowOutput{};
         lastLineTick = stats.start = micros();
         nextLineTick = lastLineTick + LINE_PERIOD_US;
@@ -795,24 +811,16 @@ bool modesRun(unsigned long now) {
     return true;
 }
 
-<<<<<<< Updated upstream
-// Khởi tạo lúc bật nguồn: về MOTOR_TEST, STOPPED + DISARMED, cấu hình nút
+// Khởi tạo lúc bật nguồn: về LINE_FOLLOW, STOPPED + DISARMED, cấu hình nút
 // chọn chế độ (nếu bật) và nút BOOT. Bánh không quay khi cấp điện; nếu
 // AUTO_LINE_MODE thì sau AUTO_LINE_START_DELAY_MS mới ARM và chờ thấy line.
-=======
-// Khởi tạo chế độ mặc định ở trạng thái STOPPED + DISARMED, cấu hình nút
-// (nếu bật) và hẹn giờ tự khởi động dò line (nếu AUTO_START_ON_BOOT).
->>>>>>> Stashed changes
 void modesInit(unsigned long now) {
     diagnosticsInit();
     tuningInit();
     status = RobotStatus{};
-<<<<<<< Updated upstream
     autoLine = autoLineCountdown = false;
-    modesSelect(RobotMode::MOTOR_TEST, now);
-=======
-    modesSelect(BOOT_BENCH_PROFILE ? RobotMode::MOTOR_TEST : RobotMode::LINE_FOLLOW, now);
->>>>>>> Stashed changes
+    powerOnCountdownActive = false;
+    modesSelect(RobotMode::LINE_FOLLOW, now);
     if (MODE_BUTTON_ENABLED) {
         pinMode(MODE_BUTTON_PIN, INPUT_PULLUP);
         buttonCandidate = buttonStable = digitalRead(MODE_BUTTON_PIN) == HIGH;
@@ -829,6 +837,12 @@ void modesInit(unsigned long now) {
     }
     logLine("HUSTROY integrated firmware: startup STOPPED and DISARMED. Type HELP.");
     if (AUTO_LINE_MODE) autoLineStart(now, AUTO_LINE_START_DELAY_MS, "power on");
+    else if (POWER_ON_LAUNCH_ENABLED) {
+        powerOnCountdownActive = true;
+        powerOnCountdownStartedAt = now;
+        logf("POWER_ON_LAUNCH: countdown %lu ms; press BOOT or send Serial key to cancel.\n",
+             POWER_ON_LAUNCH_DELAY_MS);
+    }
 }
 
 // Một vòng cập nhật (gọi trong loop()): kiểm tra timeout, xử lý Serial và nút.
@@ -898,6 +912,7 @@ void modesUpdate(unsigned long now) {
         }
     }
     autoLineUpdate(now);
+    powerOnLaunchUpdate(now);
     const unsigned long logNow = millis();
     checkMotionDeadline(logNow);
     const unsigned long interval = traceEnabled ? 20 :

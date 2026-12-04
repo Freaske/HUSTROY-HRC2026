@@ -12,17 +12,7 @@
 #include "sensors.h"
 
 
-<<<<<<< Updated upstream
-constexpr char FIRMWARE_ID[] = "line-follow-v5-r3-auto";
-=======
-#ifdef HUSTROY_BOOT_BENCH
-constexpr char FIRMWARE_ID[] = "line-follow-v5-boot-bench";
-constexpr bool BOOT_BENCH_PROFILE = true;
-#else
-constexpr char FIRMWARE_ID[] = "line-follow-v5-pid";
-constexpr bool BOOT_BENCH_PROFILE = false;
-#endif
->>>>>>> Stashed changes
+constexpr char FIRMWARE_ID[] = "line-follow-v5-hrc2026-c9";
 constexpr uint8_t STATUS_LED_PIN = 2;
 // GPIO2: ON 100ms, OFF 100ms, ON 100ms, OFF 700ms. No delay().
 constexpr unsigned long STATUS_LED_PULSE_MS = 100;
@@ -32,28 +22,28 @@ static_assert(STATUS_LED_PULSE_MS > 0 &&
               "LED cycle must contain two pulses followed by a pause");
 
 // PWM 8 bit: 0..255. These team starting values are NOT calibrated RPM.
-constexpr int MAX_SPEED = 200;
-constexpr int BASE_SPEED = 90; // Tốc độ nền khi bám line (SPD). KP/KD bên dưới chỉnh ở 60.
+constexpr int MAX_SPEED = 250;
+constexpr int BASE_SPEED = 150; // Tốc độ nền khi bám line (SPD). KP/KD bên dưới chỉnh ở 60.
 
 // Motor profile; startup still STOPPED/DISARMED.
 // Channel A moved from D18/D13/D14 to D25/D26/D27: bench test showed channel A
 // works when driven from D19/D21/D22, but not from D18/D13/D14 (ESP32 pin or
-// jumper fault). Pins match the current wiring table (PWMA=D25, AIN1=D26, AIN2=D27).
+// jumper fault). Channel A originally moved to D25/D26/D27.
 // Disconnect VM during upload; lift wheels before ARM. Set false for USB-only diagnostics.
 constexpr bool MOTOR_HARDWARE_ENABLED = true;
 constexpr int MOTOR_PWMA_PIN = 25;
-constexpr int MOTOR_AIN1_PIN = 26;
+constexpr int MOTOR_AIN1_PIN = 22;
 constexpr int MOTOR_AIN2_PIN = 27;
 constexpr int MOTOR_PWMB_PIN = 19;
 constexpr int MOTOR_BIN1_PIN = 21;
-constexpr int MOTOR_BIN2_PIN = 22;
+constexpr int MOTOR_BIN2_PIN = 4;
 constexpr int MOTOR_STBY_PIN = 23;
 
-// Logical left/right can be swapped without changing the driver's A/B wiring.
-// This provisional convention must be confirmed by Toan before enabling.
-constexpr bool LEFT_MOTOR_IS_CHANNEL_A = true;
-constexpr bool INVERT_LEFT_MOTOR = true;
-constexpr bool INVERT_RIGHT_MOTOR = false;
+// Left wheel uses TB6612 channel B (PWMB/BIN1/BIN2).
+// Right wheel uses channel A (PWMA/AIN1/AIN2) with inverted direction.
+constexpr bool LEFT_MOTOR_IS_CHANNEL_A = false;
+constexpr bool INVERT_LEFT_MOTOR = false;
+constexpr bool INVERT_RIGHT_MOTOR = true;
 
 constexpr uint8_t MOTOR_PWM_BITS = 8;
 constexpr int MOTOR_PWM_MAX = (1 << MOTOR_PWM_BITS) - 1;
@@ -75,13 +65,12 @@ static_assert(RIGHT_LINE_TEST_MAX_RUN_MS > 0 && RIGHT_LINE_TEST_MAX_RUN_MS <= 10
 static_assert(MOTOR_PWM_FREQUENCY_HZ > 0 && MOTOR_PWM_FREQUENCY_HZ <= 100000,
               "TB6612 PWM must be at most 100 kHz");
 
-// Sensors: 5 separate 4-pin modules (VCC/GND/DO/AO), AO wired, VCC from 3V3.
-// AO inputs in physical left-to-right order: D33, D32, D34, D35, VP(36).
-// LINE_FOLLOW V5 uses the CAL= white/black/floor profile, not these thresholds.
+// TCRT5000 modules powered at 3V3. DO is LOW on white and HIGH on the line.
+// Physical left-to-right input order: VP(36), D35, D34, D32, D33.
 constexpr bool SENSOR_HARDWARE_ENABLED = true;
-constexpr SensorInputMode SENSOR_INPUT_MODE = SensorInputMode::ANALOG_AO;
-constexpr std::array<int, SENSOR_COUNT> SENSOR_PINS = {{33, 32, 34, 35, 36}};
-// Legacy SensorFrame thresholds used by RIGHT_LINE; LINE_FOLLOW uses CAL.
+constexpr SensorInputMode SENSOR_INPUT_MODE = SensorInputMode::DIGITAL_DO;
+constexpr std::array<int, SENSOR_COUNT> SENSOR_PINS = {{36, 35, 34, 32, 33}};
+// Analog fallback thresholds for RIGHT_LINE. DO uses the module comparators.
 constexpr std::array<int, SENSOR_COUNT> SENSOR_ANALOG_THRESHOLDS = {{2326, 2322, 572, 2031, 2343}};
 constexpr uint8_t SENSOR_ADC_BITS = 12;
 constexpr int SENSOR_ADC_MAX = (1 << SENSOR_ADC_BITS) - 1;
@@ -95,42 +84,58 @@ constexpr bool SENSOR_CALIBRATION_CONFIRMED = true;
 constexpr bool SENSOR_DISCONNECT_BIAS_CONFIRMED = true;
 constexpr bool INVERT_PID_ERROR = false;
 
-<<<<<<< Updated upstream
 // Gains in duty per sensor pitch and duty per sensor pitch/s.
 // 27/11 floor runs at SPD 90: KP=34/KD=0.45 oscillated (line at an outer eye 60% of the time,
 // 123 line losses); KP=20/KD=1.2 stalled with the line at S5 (outer wheel ~74, inner ~0).
-constexpr float PID_KP = 26.0f;
-constexpr float PID_KD = 1.2f;
+constexpr float PID_KP = 48.0f;
+constexpr float PID_KI = 3.0f;
+constexpr float PID_KD = 3.2f;
+constexpr float PID_INTEGRAL_LIMIT = 2.0f; // Error * seconds, up to 6 PWM at the default Ki.
 // Motor dead band (FF=), order L+, L-, R+, R-: minimum duty while a wheel starts (first 60 ms)
 // and while it keeps turning. ASSUMED for N20 on 4xAA, not measured: replace with MOTOR_TEST
 // values (lowest BOTH n that moves the robot on the floor). Reverse values <= LINE_REVERSE_PWM_LIMIT.
 constexpr std::array<int, 4> LINE_FF_START = {{85, 75, 85, 75}};
 constexpr std::array<int, 4> LINE_FF_SUSTAIN = {{65, 60, 65, 60}};
-=======
-// LINE_FOLLOW tuning. Start at BASE_SPEED above before increasing SPD.
-constexpr float PID_KP = 34.0f;
-constexpr float PID_KI = 3.0f;
-constexpr float PID_KD = 0.45f;
-constexpr float PID_INTEGRAL_LIMIT = 2.0f; // Error * seconds, up to 6 PWM at the default Ki.
->>>>>>> Stashed changes
-constexpr int LINE_FOLLOW_STEER_TRIM = 4; // + boosts left / reduces right to counter leftward drift
-constexpr unsigned LINE_PERIOD_US = 10000;
+constexpr int LINE_FOLLOW_STEER_TRIM = 2; // + boosts left / reduces right to counter leftward drift
+constexpr unsigned LINE_PERIOD_US = 5000;
 constexpr unsigned LINE_STALE_US = 50000;
-constexpr unsigned LINE_LOSS_LIMIT_US = 300000;
+constexpr unsigned LINE_LOSS_LIMIT_US = 850000;
 constexpr unsigned LINE_AMBIGUITY_LIMIT_US = 80000;
-constexpr unsigned LINE_SETTLE_US = 140000;
-constexpr unsigned LINE_PRIMARY_SEARCH_US = 110000;
+constexpr unsigned LINE_SETTLE_US = 40000;
+constexpr unsigned LINE_PRIMARY_SEARCH_US = 380000;
+constexpr unsigned LINE_DO_EDGE_SEARCH_US = 650000;
+constexpr unsigned LINE_DO_GAP_BRIDGE_US = 65000;
+constexpr unsigned LINE_DO_CENTER_GAP_BRIDGE_US = 40000;
 constexpr unsigned LINE_REACQUIRE_SAMPLES = 3;
-constexpr int LINE_SEARCH_PWM_LIMIT = 55;
-constexpr int LINE_REVERSE_PWM_LIMIT = 45;
-constexpr int LINE_STEERING_HEADROOM_PWM = 18;
+constexpr int LINE_SEARCH_PWM_LIMIT = 230;
+constexpr int LINE_REVERSE_PWM_LIMIT = 165;
+constexpr int LINE_LEFT_INNER_PWM = 5; // Forward duty for the inside wheel in tight left turns.
+constexpr int LINE_STEERING_HEADROOM_PWM = 100;
+constexpr unsigned LINE_STRAIGHT_BOOST_DELAY_US = 200000;
+constexpr int LINE_STRAIGHT_BOOST_PWM = 25;
+constexpr float LINE_STRAIGHT_BOOST_RATE = 160.0f;
+constexpr unsigned LINE_FINISH_MARKER_MIN_RUN_US = 4000000;
+constexpr float LINE_FINISH_MARKER_MIN_TRAVEL = 220.0f;
+constexpr unsigned LINE_FINISH_MARKER_US = 35000;
+constexpr unsigned LINE_FINISH_BOX_MIN_RUN_US = 6000000;
+constexpr float LINE_FINISH_BOX_MIN_TRAVEL = 340.0f;
+constexpr unsigned LINE_FINISH_BOX_APPROACH_US = 220000;
+constexpr unsigned LINE_FINISH_BOX_BLANK_US = 415000;
+constexpr unsigned LINE_FINISH_BOX_DECEL_US = 70000;
+constexpr int LINE_FINISH_BOX_PARK_PWM = 94;
+constexpr unsigned LINE_START_LAUNCH_LIMIT_US = 1000000;
+constexpr int LINE_START_LAUNCH_PWM = 110;
+constexpr unsigned LINE_FINISH_APPROACH_HOLD_US = 150000;
+constexpr unsigned LINE_FINISH_BORDER_HOLD_US = 45000;
+constexpr unsigned LINE_FINISH_R500_ARC_US = 800000;
+constexpr unsigned LINE_FINISH_TOP_STRAIGHT_US = 350000;
+constexpr unsigned LINE_FINISH_FINAL_TURN_US = 75000;
 constexpr float LINE_EDGE_REVERSE_ENTER = 1.55f;
 constexpr float LINE_EDGE_REVERSE_EXIT = 1.25f;
-constexpr float LINE_DERIVATIVE_TAU_S = 0.045f;
-constexpr int LINE_MIN_CONTRAST_ADC = 128;
+constexpr float LINE_DERIVATIVE_TAU_S = 0.030f;
+constexpr int LINE_MIN_CONTRAST_ADC = 80;
 constexpr float LINE_MIN_PEAK = 0.14f;
 constexpr float LINE_MIN_MASS = 0.21f;
-constexpr bool LINE_USE_BENCH_CALIBRATION = true; // Use the measured default if NVS has no applied CAL.
 constexpr unsigned long CONTROL_PERIOD_MS = 20;
 constexpr unsigned long CONTROL_MAX_GAP_MS = 100;
 constexpr unsigned long DEBUG_LOG_INTERVAL_MS = 250;
@@ -139,12 +144,15 @@ constexpr unsigned long LINE_FOLLOW_MAX_RUN_MS = 120000; // 120 s lap budget per
 
 // TỰ BÁM LINE (không cần laptop): AUTO_LINE_START_DELAY_MS sau khi cấp điện, xe vào
 // LINE_FOLLOW, ARM và tự GO mỗi khi thấy line gần giữa liên tục AUTO_LINE_DETECT_SAMPLES
-// mẫu (10 ms/mẫu). Mất line/giao lộ/hết giờ -> dừng rồi chờ line lại. Lỗi cảm biến/motor,
+// mẫu (5 ms/mẫu). Mất line/giao lộ/hết giờ -> dừng rồi chờ line lại. Lỗi cảm biến/motor,
 // nhấn BOOT hoặc gõ bất kỳ phím Serial nào -> tắt chế độ tự động. BOOT nhấn-thả bật lại.
 // false: BOOT chỉ đếm ngược rồi GO một lượt như bản V5 r2.
-constexpr bool AUTO_LINE_MODE = true;
+constexpr bool AUTO_LINE_MODE = false;
 constexpr unsigned long AUTO_LINE_START_DELAY_MS = 3000;
-constexpr unsigned int AUTO_LINE_DETECT_SAMPLES = 10;
+constexpr unsigned int AUTO_LINE_DETECT_SAMPLES = 20;
+// Bật nguồn: đếm ngược 2s rồi tự tiến thẳng tối đa 1s trong ô START trắng; thấy line là bám chạy luôn.
+constexpr bool POWER_ON_LAUNCH_ENABLED = true;
+constexpr unsigned long POWER_ON_LAUNCH_DELAY_MS = 2000;
 // true: dùng profile CAL đo trên xe ngày 26/11 (LINE_BENCH_CALIBRATION) ngay khi khởi động,
 // để GO không cần lệnh CAL=. Profile đã SAVE trong NVS vẫn được ưu tiên.
 constexpr bool LINE_USE_BENCH_CALIBRATION = true;
@@ -154,10 +162,10 @@ constexpr int MODE_BUTTON_PIN = -1; // unassigned (GPIO27 is used by MOTOR_AIN2_
 constexpr unsigned long MODE_BUTTON_DEBOUNCE_MS = 30;
 constexpr bool BOOT_START_BUTTON_ENABLED = true;
 constexpr int BOOT_START_BUTTON_PIN = 0; // Onboard ESP32 BOOT button (GPIO0, active LOW)
-constexpr unsigned long BOOT_START_COUNTDOWN_MS = 1500;
+constexpr unsigned long BOOT_START_COUNTDOWN_MS = 2000;
 // Reservations only, never initialized here. The optional test radios use onboard hardware.
 constexpr int RESERVED_ULTRASONIC_TRIG_PIN = -1; // unassigned (GPIO25 is used by MOTOR_PWMA_PIN)
-constexpr int RESERVED_ULTRASONIC_ECHO_PIN = -1; // unassigned (GPIO26 is used by MOTOR_AIN1_PIN)
+constexpr int RESERVED_ULTRASONIC_ECHO_PIN = -1; // unassigned
 
 static_assert(SENSOR_ADC_BITS == 12, "Threshold interface uses 12-bit ADC counts");
 static_assert(CONTROL_PERIOD_MS >= 5 && CONTROL_PERIOD_MS <= 100,
@@ -168,13 +176,10 @@ static_assert(DEBUG_LOG_INTERVAL_MS >= 100, "Do not flood the serial control loo
 static_assert(LINE_START_VALID_SAMPLES > 0, "Require valid frames before RUN");
 static_assert(LINE_FOLLOW_MAX_RUN_MS > 0 && LINE_FOLLOW_MAX_RUN_MS <= 120000,
               "Initial line trials must be finite: 1..120000 ms per RUN");
-<<<<<<< Updated upstream
 static_assert(AUTO_LINE_START_DELAY_MS >= 1000 && AUTO_LINE_START_DELAY_MS <= 10000,
               "Auto line start delay must be 1..10 s so hands can leave the robot");
 static_assert(AUTO_LINE_DETECT_SAMPLES >= LINE_START_VALID_SAMPLES && AUTO_LINE_DETECT_SAMPLES <= 100,
               "Auto line detection needs LINE_START_VALID_SAMPLES..100 samples");
-static_assert(PID_KP >= 0 && PID_KD >= 0, "PD defaults must be nonnegative");
-=======
 static_assert(PID_KP >= 0 && PID_KI >= 0 && PID_KD >= 0 && PID_INTEGRAL_LIMIT > 0,
               "PID gains must be nonnegative and integral limit positive");
 static_assert(LINE_PERIOD_US > 0 && LINE_PERIOD_US < LINE_STALE_US &&
@@ -183,9 +188,30 @@ static_assert(LINE_PERIOD_US > 0 && LINE_PERIOD_US < LINE_STALE_US &&
               LINE_STEERING_HEADROOM_PWM >= 0 && LINE_EDGE_REVERSE_EXIT >= 0 &&
               LINE_EDGE_REVERSE_EXIT <= LINE_EDGE_REVERSE_ENTER && LINE_DERIVATIVE_TAU_S >= 0,
               "Invalid line timing, steering or recovery limits");
->>>>>>> Stashed changes
+static_assert(LINE_DO_CENTER_GAP_BRIDGE_US > 0 && LINE_DO_CENTER_GAP_BRIDGE_US < LINE_DO_GAP_BRIDGE_US &&
+              LINE_DO_GAP_BRIDGE_US < LINE_PRIMARY_SEARCH_US &&
+              LINE_PRIMARY_SEARCH_US < LINE_DO_EDGE_SEARCH_US &&
+              LINE_DO_EDGE_SEARCH_US < LINE_LOSS_LIMIT_US,
+              "Leave time for gap bridging and secondary search after a digital edge");
+static_assert(LINE_STRAIGHT_BOOST_DELAY_US >= 100000 && LINE_STRAIGHT_BOOST_PWM >= 0 &&
+              LINE_STRAIGHT_BOOST_RATE > 0.0f,
+              "Invalid straightaway boost settings");
+static_assert(LINE_FINISH_MARKER_US > 0 && LINE_FINISH_MARKER_US <= LINE_AMBIGUITY_LIMIT_US &&
+              LINE_FINISH_BOX_BLANK_US > LINE_DO_CENTER_GAP_BRIDGE_US &&
+              LINE_FINISH_BOX_DECEL_US < LINE_FINISH_BOX_BLANK_US &&
+              LINE_FINISH_BOX_BLANK_US < LINE_LOSS_LIMIT_US,
+              "Invalid finish zone timing settings");
+static_assert(LINE_LEFT_INNER_PWM > 0 && LINE_LEFT_INNER_PWM < LINE_SEARCH_PWM_LIMIT &&
+              LINE_LEFT_INNER_PWM < MAX_SPEED, "Inner wheel duty must leave room for the outside wheel");
 static_assert(LINE_FOLLOW_STEER_TRIM >= -30 && LINE_FOLLOW_STEER_TRIM <= 30,
               "Steer trim must be -30..30");
 static_assert(!BOOT_START_BUTTON_ENABLED ||
               (BOOT_START_BUTTON_PIN == 0 && BOOT_START_COUNTDOWN_MS >= 500 && BOOT_START_COUNTDOWN_MS <= 5000),
               "Onboard BOOT start button must use GPIO0 with 500..5000 ms countdown");
+static_assert(LINE_START_LAUNCH_LIMIT_US >= 400000 &&
+              LINE_START_LAUNCH_PWM > 0 && LINE_START_LAUNCH_PWM <= MAX_SPEED &&
+              LINE_FINISH_BORDER_HOLD_US < LINE_FINISH_APPROACH_HOLD_US,
+              "Invalid start-box launch or finish-border settings");
+static_assert(!POWER_ON_LAUNCH_ENABLED ||
+              (POWER_ON_LAUNCH_DELAY_MS >= 1000 && POWER_ON_LAUNCH_DELAY_MS <= 10000),
+              "Power-on launch delay must be 1..10 s so hands can leave the robot");

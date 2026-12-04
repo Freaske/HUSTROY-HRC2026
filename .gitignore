@@ -3,4 +3,6 @@
 .DS_Store
 *.log
 __pycache__/
+*.pyc
+compile_commands.json
 dashboard/runs/

@@ -1,4 +1,5 @@
 const tracks = {
+  hrc2026: ["Sa bàn HRC 2026", "Sa bàn 2000 × 2000 mm: 6 cua R80, vòng R500, 2 góc vuông 90° và nhánh chữ T."],
   straight: ["Thẳng 1 m", "Đoạn thẳng từ vị trí xuất phát đến mốc cách 1 m."],
   curve: ["Cua R100", "Cua phải 90° có bán kính 100 mm và mốc sau cua."],
   corner: ["Góc nhọn", "Góc trong 60° với mốc trên đoạn ra."],
@@ -21,7 +22,7 @@ const integer = new Intl.NumberFormat("vi-VN", { maximumFractionDigits: 0 });
 
 let config;
 let run;
-let selected = "straight";
+let selected = "hrc2026";
 let index = 0;
 let elapsed = 0;
 let started = false;
@@ -33,17 +34,24 @@ let animation;
 
 function drawLabel(text, x, y, color = "#526782") {
   ctx.fillStyle = color;
-  const fontSize = Math.max(17, 9 * elements.board.width / elements.board.clientWidth);
+  const displayWidth = Math.max(1, elements.board.clientWidth || 720);
+  const fontSize = Math.max(17, 10 * elements.board.width / displayWidth);
   ctx.font = `700 ${fontSize}px system-ui, sans-serif`;
   ctx.fillText(text, x, y);
 }
 
 function drawSurface(track) {
+  if (elements.board.width !== track.width || elements.board.height !== track.height) {
+    elements.board.width = track.width;
+    elements.board.height = track.height;
+    elements.board.style.aspectRatio = `${track.width} / ${track.height}`;
+  }
   ctx.fillStyle = "#f8fafd";
   ctx.fillRect(0, 0, track.width, track.height);
   ctx.fillStyle = "#d7e1ee";
-  for (let x = 25; x < track.width; x += 25) {
-    for (let y = 25; y < track.height; y += 25) {
+  const gridStep = track.width > 1600 ? 50 : 25;
+  for (let x = gridStep; x < track.width; x += gridStep) {
+    for (let y = gridStep; y < track.height; y += gridStep) {
       ctx.fillRect(x, y, 2, 2);
     }
   }
@@ -65,24 +73,35 @@ function drawSurface(track) {
     ctx.fillRect(x, y, width, height);
     drawLabel("Ô ĐÍCH · 400 × 300 mm", x + 22, y + 36, "#deebfc");
   }
+  for (const [x, y, width, height] of (track.boxes || [])) {
+    ctx.fillStyle = "#ffffff";
+    ctx.fillRect(x, y, width, height);
+    ctx.strokeStyle = "#27384d";
+    ctx.lineWidth = 4;
+    ctx.strokeRect(x, y, width, height);
+    drawLabel("START / FINISH", x + 26, y + height / 2 + 10, "#27384d");
+  }
   const [startX, startY] = track.start;
+  const startAngle = track.startAngle || 0;
+  const swX = 61 * Math.sin(startAngle);
+  const swY = 61 * Math.cos(startAngle);
   ctx.strokeStyle = "#7f96b0";
-  ctx.lineWidth = 2;
-  ctx.setLineDash([6, 6]);
+  ctx.lineWidth = track.width > 1600 ? 4 : 2;
+  ctx.setLineDash([8, 8]);
   ctx.beginPath();
-  ctx.moveTo(startX, startY - 61);
-  ctx.lineTo(startX, startY + 61);
+  ctx.moveTo(startX + swX, startY - swY);
+  ctx.lineTo(startX - swX, startY + swY);
   ctx.stroke();
-  drawLabel("START", startX - 25, startY - 70);
+  drawLabel("START", startX + (swX > 15 ? 72 : -25), startY - (swX > 15 ? -8 : 70));
   for (const [x, y, angle] of track.checkpoints) {
-    const wideX = 35 * Math.sin(angle);
-    const wideY = 35 * Math.cos(angle);
+    const wideX = 45 * Math.sin(angle);
+    const wideY = 45 * Math.cos(angle);
     ctx.strokeStyle = "#18825e";
     ctx.beginPath();
     ctx.moveTo(x + wideX, y - wideY);
     ctx.lineTo(x - wideX, y + wideY);
     ctx.stroke();
-    drawLabel("MỐC", x + (wideX > 15 ? 46 : -14), y - (wideX > 15 ? 0 : 48), "#147655");
+    drawLabel("MỐC", x + (wideX > 15 ? 55 : -14), y - (wideX > 15 ? -8 : 48), "#147655");
   }
   ctx.setLineDash([]);
   ctx.strokeStyle = "#7f96b0";
@@ -102,7 +121,7 @@ function drawTrail(frames) {
   ctx.moveTo(frames[0].x, frames[0].y);
   for (let i = 1; i <= index; i++) ctx.lineTo(frames[i].x, frames[i].y);
   ctx.strokeStyle = "#67baff";
-  ctx.lineWidth = 4;
+  ctx.lineWidth = run.track.width > 1600 ? 6 : 4;
   ctx.stroke();
 }
 

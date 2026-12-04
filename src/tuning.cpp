@@ -105,25 +105,20 @@ void tuningInit() {
             calibration.floor[i] = SENSOR_ADC_MAX - calibration.floor[i];
         }
     }
-<<<<<<< Updated upstream
-    calibrated = LINE_USE_BENCH_CALIBRATION && lineCalibrationValid(calibration, INVERT_LINE_SENSOR);
-=======
     calibrated = SENSOR_INPUT_MODE == SensorInputMode::ANALOG_AO &&
                  LINE_USE_BENCH_CALIBRATION && SENSOR_CALIBRATION_CONFIRMED &&
                  lineCalibrationValid(calibration);
->>>>>>> Stashed changes
     ++calibrationRevision;
 #ifdef ARDUINO_ARCH_ESP32
     Preferences flash;
     if (!flash.begin(NVS_NAMESPACE, true)) return;
     const auto useCalibration = [](const LineCalibration& cal, uint32_t hasCal) {
-        if (hasCal == 1 && lineCalibrationValid(cal, INVERT_LINE_SENSOR)) {
+        if (hasCal == 1 && lineCalibrationValid(cal)) {
             calibration = cal;
             calibrated = true;
         }
     };
     SavedProfile saved{};
-<<<<<<< Updated upstream
     if (loadProfile(flash, NVS_KEY, saved)) {
         useCalibration(saved.cal, saved.hasCal);
         // Saved KP/KD/SPD... apply only while config.h defaults are unchanged since SAVE.
@@ -136,20 +131,6 @@ void tuningInit() {
             useCalibration(legacy.cal, legacy.hasCal);
             return;
         }
-=======
-    if (!flash.begin(NVS_NAMESPACE, true) || flash.getBytesLength(NVS_KEY) != sizeof(saved) ||
-        flash.getBytes(NVS_KEY, &saved, sizeof(saved)) != sizeof(saved)) return;
-    const auto& t = saved.tuning;
-    if (validGain(t.kp) && validGain(t.kd) && t.speed > 0 && t.speed <= MAX_SPEED &&
-        t.trim >= -MAX_TRIM && t.trim <= MAX_TRIM && t.limitMs >= 250 && t.limitMs <= LINE_FOLLOW_MAX_RUN_MS &&
-        t.pulseMs >= 100 && t.pulseMs <= MOTOR_TEST_TIMEOUT_MS && validFloors(t.start, t.sustain) &&
-        lineCalibrationValid(saved.cal) && saved.hasCal <= 1) {
-        parameters = t;
-        if (saved.hasCal == 1) {
-            calibration = saved.cal;
-            calibrated = true;
-        } else calibration.coordinates = saved.cal.coordinates;
->>>>>>> Stashed changes
     }
 #endif
 }
