@@ -7,6 +7,7 @@
 #include <string>
 #include <vector>
 #include "config.h"
+#include "hrc_course.h"
 #include "modes.h"
 #include "tuning.h"
 #include "line_follow.h"
@@ -18,10 +19,10 @@ namespace {
 constexpr double pi = 3.141592653589793;
 constexpr double lineWidth = 18;
 constexpr double boxBorderWidth = 3.5; // 0.35 cm START/FINISH box border on HRC2026 CAD.
-constexpr double wheelTrack = 88;
-constexpr double sensorAhead = 48;
+constexpr double wheelTrack = hrc::wheelTrackMm;
+constexpr double sensorAhead = hrc::sensorAheadMm;
 constexpr double sensorSpacing = 12;
-constexpr double speedPerPwm = 5.6; // mm/s per PWM unit for this model.
+constexpr double speedPerPwm = hrc::mmPerSecondPerPwm; // mm/s per PWM unit for this model.
 unsigned long clockMs = 0;
 std::array<bool, SENSOR_COUNT> sensorInputs{};
 
@@ -50,31 +51,22 @@ Track makeTrack(const std::string& id) {
     if (id == "hrc2026") {
         constexpr double ox = 180.0;
         constexpr double oy = 180.0;
-        const auto addArc = [](Path& path, double cx, double cy, double radius,
-                               double a0, double a1, int steps) {
-            for (int i = 1; i <= steps; ++i) {
-                const double angle = a0 + (a1 - a0) * i / steps;
-                path.push_back(Point{ox + cx, oy + cy} + forward(angle) * radius);
+        Path outer{{ox + 2000, oy + 1400}};
+        double heading = pi / 2;
+        for (const auto& segment : hrc::route) {
+            const Point start = outer.back();
+            if (segment.turnRad == 0) {
+                outer.push_back(start + forward(heading) * segment.lengthMm);
+            } else if (segment.lengthMm > 0) {
+                const double radius = segment.lengthMm / segment.turnRad;
+                const Point center = start + forward(heading + pi / 2) * radius;
+                for (int i = 1; i <= segment.subdivisions; ++i) {
+                    const double angle = heading + segment.turnRad * i / segment.subdivisions;
+                    outer.push_back(center - forward(angle + pi / 2) * radius);
+                }
             }
-        };
-        const double dx = std::sqrt(580.0 * 580.0 - 80.0 * 80.0);
-        const double phi = std::atan2(80.0, dx);
-        Path outer{{ox + 2000.0, oy + 1400.0}, {ox + 2000.0, oy + 2000.0}, {ox + 660.0, oy + 2000.0}};
-        addArc(outer, 660.0, 1920.0, 80.0, pi / 2, pi, 16);
-        outer.push_back({ox + 580.0, oy + 1670.0});
-        addArc(outer, 660.0, 1670.0, 80.0, pi, 1.5 * pi, 16);
-        outer.push_back({ox + 780.0, oy + 1590.0});
-        addArc(outer, 780.0, 1510.0, 80.0, pi / 2, 0.0, 16);
-        outer.push_back({ox + 860.0, oy + 1330.0});
-        addArc(outer, 780.0, 1330.0, 80.0, 0.0, -pi / 2, 16);
-        outer.push_back({ox + 660.0, oy + 1250.0});
-        addArc(outer, 660.0, 1170.0, 80.0, pi / 2, pi, 16);
-        outer.push_back({ox + 580.0, oy + 1080.0});
-        addArc(outer, 500.0, 1080.0, 80.0, 0.0, -pi / 2, 16);
-        addArc(outer, 500.0, 500.0, 500.0, pi / 2, 2.0 * pi - phi, 48);
-        addArc(outer, 500.0 + dx, 420.0, 80.0, pi - phi, pi / 2, 16);
-        outer.push_back({ox + 2000.0, oy + 500.0});
-        outer.push_back({ox + 2000.0, oy + 1100.0});
+            heading += segment.turnRad;
+        }
 
         const Path branch{{ox + 1290.0, oy + 2000.0}, {ox + 1290.0, oy + 1000.0}, {ox + 500.0, oy + 500.0}};
         const Path tbar{{ox + 660.44, oy + 246.51}, {ox + 339.56, oy + 753.49}};

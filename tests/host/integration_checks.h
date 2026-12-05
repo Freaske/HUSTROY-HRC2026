@@ -174,7 +174,9 @@ void runLineV5LogicChecks() {
     result = tick(missing);
     assert(result.base == 0 && result.left + result.right <= 0);
     result = tick(center);
-    assert(result.state == FollowState::Recover && result.d == 0 && result.left == 0 && result.right == 0);
+    assert(result.state == FollowState::Recover && result.d == 0);
+    if (SENSOR_INPUT_MODE == SensorInputMode::DIGITAL_DO) assert(result.left > 0 && result.right > 0);
+    else assert(result.left == 0 && result.right == 0);
     result = tick(missing);
     assert(result.state == FollowState::Search && result.base == 0);
     for (unsigned i = 0; i < LINE_REACQUIRE_SAMPLES; ++i) result = tick(center);
@@ -211,7 +213,7 @@ void runLineV5LogicChecks() {
         digitalTick(leftEdge);
         digitalTick(rightEdge);
         result = digitalTick(leftEdge);
-        assert(result.state == FollowState::Recover && result.base == 0);
+        assert(result.state == FollowState::Recover && result.base > 0 && result.right > result.left);
         digitalTick(leftEdge);
         result = digitalTick(leftEdge);
         assert(result.state == FollowState::Recover && result.base > 0);
@@ -264,6 +266,32 @@ void runLineV5LogicChecks() {
             result = gapTick(blank);
         }
         assert(result.state == FollowState::Search);
+
+        // SPD 150: center-only history bridges a dropout without inventing a turn.
+        LineFollower noisyFollow;
+        auto noisySettings = settings;
+        noisySettings.speed = 150;
+        unsigned noisyNow = 0;
+        const auto noisyTick = [&](const LineObservation& obs) {
+            noisyNow += LINE_PERIOD_US;
+            return noisyFollow.update(obs, noisySettings, noisyNow, LINE_PERIOD_US);
+        };
+        for (unsigned i = 0; i < 100; ++i) noisyTick(centerDigital);
+        result = noisyTick(blank);
+        assert(result.state == FollowState::Tracking && result.left == result.right && result.left > 0);
+        for (unsigned i = 0; i <= LINE_DO_CENTER_GAP_BRIDGE_US / LINE_PERIOD_US; ++i) result = noisyTick(blank);
+        assert(result.state == FollowState::Search && result.left == 0 && result.right == 0);
+        for (int blanks : {2, 1}) {
+            noisyTick(centerDigital);
+            noisyTick(centerDigital);
+            result = noisyTick(blank);
+            assert(!result.fault && result.state == FollowState::Recover && !result.left && !result.right);
+            if (blanks == 2) assert(noisyTick(blank).state == FollowState::Search);
+        }
+        result = noisyTick(centerDigital);
+        assert(!result.fault && result.state == FollowState::Recover && result.base > 0);
+        for (unsigned i = 0; i < LINE_SETTLE_US / LINE_PERIOD_US; ++i) result = noisyTick(centerDigital);
+        assert(!result.fault && result.state == FollowState::Tracking);
 
         // 3. Dead-band steering anti-inversion with real FF={85,75,85,75}/{65,60,65,60}, SPD=90, TRIM=4
         auto floorSettings = tuningParameters();
@@ -330,6 +358,22 @@ void runLineV5LogicChecks() {
         result = fastTick(digitalSample({1,1,1,1,0}));
         assert(result.base <= 28.0f && result.left == LINE_LEFT_INNER_PWM && result.right > result.left);
 
+        // At SPD 150, brake on the first center + adjacent eye after a boosted straight.
+        for (const auto& shoulder : {digitalSample({0,1,1,0,0}), digitalSample({0,0,1,1,0})}) {
+            LineFollower cruise;
+            auto settings150 = floorSettings;
+            settings150.speed = 150;
+            unsigned elapsed = 0;
+            while (elapsed < 1200000u) {
+                elapsed += LINE_PERIOD_US;
+                result = cruise.update(centerDigital, settings150, elapsed, LINE_PERIOD_US);
+            }
+            assert(result.base >= 170.0f);
+            result = cruise.update(shoulder, settings150, elapsed + LINE_PERIOD_US, LINE_PERIOD_US);
+            assert(!result.fault && result.state == FollowState::Tracking && result.base < 140.0f);
+            assert((result.left - result.right) * result.error > 0);
+        }
+
         // 5. Reacquiring a right sharp corner after Search must never trigger PID_INVALID
         fastTick(blank);
         result = fastTick(digitalSample({0,1,1,1,1}));
@@ -369,9 +413,9 @@ void runLineV5LogicChecks() {
         for (int i = 0; i < 60; ++i) result = bleedTick(centerDigital);
         assert(std::abs(result.i) < 0.25f);
 
-        // 9. HRC2026-c7 SPD=150 profile: launch guard (<900 ms), boost to 175, tight 15 ms dead-zone bridge, R500 rolling, branch vs corners
+        // 9. HRC2026-c11 SPD=125 profile: boost to 150, wider 25 ms dead-zone bridge, R500 rolling, branch vs corners
         auto hrcSettings = floorSettings;
-        hrcSettings.speed = 150;
+        hrcSettings.speed = 125;
         hrcSettings.kp = PID_KP;
         hrcSettings.kd = PID_KD;
         hrcSettings.trim = LINE_FOLLOW_STEER_TRIM;
@@ -382,13 +426,11 @@ void runLineV5LogicChecks() {
             return hrcFollow.update(line, hrcSettings, hrcNow, LINE_PERIOD_US);
         };
         for (int i = 0; i < 100; ++i) result = hrcTick(centerDigital);
-        assert(result.base >= 148.0f && result.base <= 151.0f);
-        for (int i = 0; i < 160; ++i) result = hrcTick(centerDigital);
-        assert(result.base >= 170.0f && result.base <= 175.0f);
-        // Brief center 00000 dead-zone (15 ms at high speed) stays Tracking instead of dropping to Search
+        assert(result.base >= 145.0f && result.base <= 150.0f);
+        // Brief center 00000 dead-zone (25 ms at high speed) stays Tracking instead of dropping to Search
         result = hrcTick(leftInner);
         for (int i = 0; i < 15; ++i) result = hrcTick(centerDigital);
-        for (int i = 0; i < 3; ++i) {
+        for (int i = 0; i < 5; ++i) {
             result = hrcTick(blank);
             assert(!result.fault && result.state == FollowState::Tracking && result.left > 0 && result.right > 0);
         }
@@ -396,12 +438,13 @@ void runLineV5LogicChecks() {
         assert(result.state == FollowState::Tracking);
         // R500 smooth curve (00010): keeps both wheels rolling faster instead of hard inner cut
         for (int i = 0; i < 20; ++i) result = hrcTick(digitalSample({0,0,0,1,0}));
-        assert(result.base >= 105.0f && result.left > result.right && result.right > 0);
-        // T-junction: 00111 for < 55 ms holds straight without trim and returns cleanly to Tracking on 00100
+        assert(result.base >= 95.0f && result.left > result.right && result.right > 0);
+        // T-junction: 00111 and 01111 hold straight for < 180 ms and return cleanly to Tracking on 00100
         for (int i = 0; i < 30; ++i) result = hrcTick(centerDigital);
-        for (int i = 0; i < 5; ++i) {
-            result = hrcTick(digitalSample({0,0,1,1,1}));
-            assert(result.state == FollowState::Tracking && result.left == result.right && result.right > 0);
+        for (int i = 0; i < 28; ++i) {
+            const auto branchSample = (i % 2 == 0) ? digitalSample({0,0,1,1,1}) : digitalSample({0,1,1,1,1});
+            result = hrcTick(branchSample);
+            assert(result.state == FollowState::Tracking && result.left == result.right && result.right >= 85);
         }
         result = hrcTick(centerDigital);
         assert(result.state == FollowState::Tracking);
@@ -409,15 +452,27 @@ void runLineV5LogicChecks() {
         for (int i = 0; i < 15; ++i) result = hrcTick(centerDigital);
         result = hrcTick(digitalSample({1,1,1,0,0}));
         assert(result.left == LINE_LEFT_INNER_PWM && result.right >= 185);
-        // 90-degree corner: 00111 5 ticks -> blank enters brisk right Search
+        // After a right sharp corner latch, a clean left overshoot 11000 steers LEFT (never inverted right)
+        for (int i = 0; i < 15; ++i) result = hrcTick(centerDigital);
+        for (int i = 0; i < 40; ++i) result = hrcTick(digitalSample({0,1,1,1,1})); // Exhaust probe hold -> latch right
+        assert(result.base <= 82.0f && result.left >= 135 && result.left <= 165 && result.right == 0);
+        result = hrcTick(digitalSample({1,1,0,0,0}));
+        assert(result.left == LINE_LEFT_INNER_PWM && result.right > result.left);
+        // 90-degree corner: 00111 5 ticks -> blank enters controlled right Search
         for (int i = 0; i < 30; ++i) result = hrcTick(centerDigital);
-        for (int i = 0; i < 5; ++i) result = hrcTick(digitalSample({0,0,1,1,1}));
+        for (int i = 0; i < 5; ++i) {
+            result = hrcTick(digitalSample({0,0,1,1,1}));
+        }
         for (int i = 0; i < 4; ++i) result = hrcTick(blank);
-        assert(result.state == FollowState::Search && result.left >= 150 && result.right <= -135 && result.right >= -LINE_REVERSE_PWM_LIMIT);
-        // Right sharp corner 01111 pivots with torque without losing control
-        for (int i = 0; i < 12; ++i) result = hrcTick(centerDigital);
-        result = hrcTick(digitalSample({0,1,1,1,1}));
-        assert(result.base <= 88.0f && result.left >= 150 && result.left <= 180 && result.right == 0);
+        assert(result.state == FollowState::Search && result.left >= 115 && result.left <= 135 &&
+               result.right <= -95 && result.right >= -115);
+        // Fast sweep S5 -> S3 -> S3 during Search drives on the measured line while confirming it
+        result = hrcTick(digitalSample({0,0,0,0,1}));
+        assert(result.state == FollowState::Recover && result.left > 0 && result.right >= 0);
+        result = hrcTick(centerDigital);
+        assert(result.state == FollowState::Recover && result.left > 0 && result.right >= 0);
+        result = hrcTick(centerDigital);
+        assert(result.state == FollowState::Recover && result.base > 0);
         // Left inner 01000 overcomes FF dead band cleanly
         for (int i = 0; i < 12; ++i) result = hrcTick(centerDigital);
         result = hrcTick(leftInner);
@@ -498,6 +553,16 @@ void runLineV5LogicChecks() {
         bOut = boxCancel.update(centerDigital, hrcSettings, bNow, LINE_PERIOD_US);
         assert(!bOut.fault && bOut.state == FollowState::Tracking);
 
+        LineFollower lateLine;
+        runFullCourse(lateLine, bNow);
+        for (int i = 0; i < 50; ++i) {
+            bNow += LINE_PERIOD_US;
+            lateLine.update(blank, hrcSettings, bNow, LINE_PERIOD_US);
+        }
+        bNow += LINE_PERIOD_US;
+        bOut = lateLine.update(centerDigital, hrcSettings, bNow, LINE_PERIOD_US);
+        assert(!bOut.fault && bOut.left > 0 && bOut.right > 0);
+
         LineFollower boxStop;
         bNow = 0;
         runFullCourse(boxStop, bNow);
@@ -556,6 +621,36 @@ void runLineV5LogicChecks() {
             lOut = launchOk.update(centerDigital, hrcSettings, lNow, LINE_PERIOD_US);
             assert(!lOut.fault && lOut.state == FollowState::Tracking);
         }
+
+        // The map bridges the straight but cannot initiate a blind pivot at the first corner.
+        LineFollower mapped;
+        mapped.enableStartLaunch();
+        unsigned mapNow = 0;
+        auto mapSettings = hrcSettings;
+        mapSettings.speed = 150;
+        const auto mapTick = [&](const LineObservation& obs) {
+            mapNow += LINE_PERIOD_US;
+            return mapped.update(obs, mapSettings, mapNow, LINE_PERIOD_US);
+        };
+        float commandedMm = 0;
+        auto mapOut = mapTick(centerDigital);
+        while (commandedMm < 625) {
+            commandedMm += (mapOut.left + mapOut.right) * 0.5f * 5.6f * LINE_PERIOD_US * 1e-6f;
+            mapOut = mapTick(centerDigital);
+        }
+        bool sawSearch = false;
+        for (unsigned i = 0; i < LINE_MAP_BRIDGE_US / LINE_PERIOD_US; ++i) {
+            mapOut = mapTick(blank);
+            assert(!mapOut.fault && mapOut.right >= 0);
+            if (i == 0) assert(mapOut.left > 0 && mapOut.right > 0);
+            sawSearch |= mapOut.state == FollowState::Search;
+        }
+        assert(sawSearch);
+        mapOut = mapTick(blank);
+        assert(mapOut.state == FollowState::Search);
+        for (unsigned i = 0; i <= LINE_SETTLE_US / LINE_PERIOD_US + LINE_REACQUIRE_SAMPLES; ++i)
+            mapOut = mapTick(centerDigital);
+        assert(!mapOut.fault && mapOut.state == FollowState::Tracking);
 
         LineFollower launchTimeout;
         launchTimeout.enableStartLaunch();
@@ -973,7 +1068,9 @@ void runSystemChecks(const std::string& scenario) {
         const int search = std::min(tuningParameters().speed, LINE_SEARCH_PWM_LIMIT);
         if (direction * rightSign < 0) expectSpeeds(LINE_LEFT_INNER_PWM, search);
         else expectSpeeds(search, -search);
-        setPattern("00100"); followTick(); expectStopped();
+        setPattern("00100"); followTick();
+        if (SENSOR_INPUT_MODE == SensorInputMode::DIGITAL_DO) assert(modesStatus().leftCommand > 0);
+        else expectStopped();
         for (unsigned i = 1; i < LINE_REACQUIRE_SAMPLES + 22; ++i) followTick();
         assert(modesStatus().running && modesStatus().error == 0);
         send("STOP\n"); expectStopped();

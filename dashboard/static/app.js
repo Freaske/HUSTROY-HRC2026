@@ -2,7 +2,7 @@
 
 const $ = (selector) => document.querySelector(selector);
 const MAX_DUTY = 250;          // MAX_SPEED in include/config.h
-const REVERSE_LIMIT = 165;     // LINE_REVERSE_PWM_LIMIT in include/config.h
+const REVERSE_LIMIT = 150;     // LINE_REVERSE_PWM_LIMIT in include/config.h
 const FOLLOW_STATES = { TRACKING: "đang bám vạch", SEARCH: "đang xoay tìm vạch", RECOVER: "vừa bắt lại vạch", AMBIGUOUS: "vạch mơ hồ" };
 const MODE_NAMES = { MOTOR_TEST: "thử motor", SENSOR_TEST: "đọc cảm biến", LINE_FOLLOW: "bám line", RIGHT_LINE: "thử bánh phải" };
 const STOP_REASONS = {

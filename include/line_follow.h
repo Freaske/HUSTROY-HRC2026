@@ -63,6 +63,14 @@ public:
                         unsigned nowUs, unsigned dtUs);
 
 private:
+    FollowOutput control(const LineObservation& line, const TuningParameters& settings,
+                         unsigned nowUs, unsigned dtUs);
+    unsigned routeSegment_ = 0;
+    float routeOffsetMm_ = 0;
+    float routeSpeedMmS_ = 0;
+    float routeTurnMmS_ = 0;
+    unsigned mapBlindUs_ = 0;
+    unsigned mapValidSamples_ = 0;
     int wheelDuty(float request, unsigned wheel, unsigned nowUs, const TuningParameters& settings);
     void recordTravel(const FollowOutput& output, float dt, const TuningParameters& settings);
     void updateCourseStage(const LineObservation& line, const FollowOutput& output, unsigned dtUs);
@@ -87,6 +95,7 @@ private:
     unsigned settledAt_ = 0;
     unsigned gapStartedAt_ = 0;
     unsigned reacquireSamples_ = 0;
+    bool reacquireSkippedBlank_ = false;
     float reacquirePosition_ = 0;
     unsigned digitalEdgeAt_ = 0;
     int digitalEdgeDirection_ = 0;

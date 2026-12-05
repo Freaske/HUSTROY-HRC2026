@@ -12,7 +12,7 @@
 #include "sensors.h"
 
 
-constexpr char FIRMWARE_ID[] = "line-follow-v5-hrc2026-c9";
+constexpr char FIRMWARE_ID[] = "line-follow-v5-hrc2026-c12";
 constexpr uint8_t STATUS_LED_PIN = 2;
 // GPIO2: ON 100ms, OFF 100ms, ON 100ms, OFF 700ms. No delay().
 constexpr unsigned long STATUS_LED_PULSE_MS = 100;
@@ -87,9 +87,9 @@ constexpr bool INVERT_PID_ERROR = false;
 // Gains in duty per sensor pitch and duty per sensor pitch/s.
 // 27/11 floor runs at SPD 90: KP=34/KD=0.45 oscillated (line at an outer eye 60% of the time,
 // 123 line losses); KP=20/KD=1.2 stalled with the line at S5 (outer wheel ~74, inner ~0).
-constexpr float PID_KP = 48.0f;
+constexpr float PID_KP = 44.0f;
 constexpr float PID_KI = 3.0f;
-constexpr float PID_KD = 3.2f;
+constexpr float PID_KD = 2.8f;
 constexpr float PID_INTEGRAL_LIMIT = 2.0f; // Error * seconds, up to 6 PWM at the default Ki.
 // Motor dead band (FF=), order L+, L-, R+, R-: minimum duty while a wheel starts (first 60 ms)
 // and while it keeps turning. ASSUMED for N20 on 4xAA, not measured: replace with MOTOR_TEST
@@ -99,21 +99,22 @@ constexpr std::array<int, 4> LINE_FF_SUSTAIN = {{65, 60, 65, 60}};
 constexpr int LINE_FOLLOW_STEER_TRIM = 2; // + boosts left / reduces right to counter leftward drift
 constexpr unsigned LINE_PERIOD_US = 5000;
 constexpr unsigned LINE_STALE_US = 50000;
-constexpr unsigned LINE_LOSS_LIMIT_US = 850000;
+constexpr unsigned LINE_LOSS_LIMIT_US = 1350000;
 constexpr unsigned LINE_AMBIGUITY_LIMIT_US = 80000;
 constexpr unsigned LINE_SETTLE_US = 40000;
 constexpr unsigned LINE_PRIMARY_SEARCH_US = 380000;
-constexpr unsigned LINE_DO_EDGE_SEARCH_US = 650000;
-constexpr unsigned LINE_DO_GAP_BRIDGE_US = 65000;
-constexpr unsigned LINE_DO_CENTER_GAP_BRIDGE_US = 40000;
+constexpr unsigned LINE_DO_EDGE_SEARCH_US = 750000;
+constexpr unsigned LINE_DO_GAP_BRIDGE_US = 75000;
+constexpr unsigned LINE_DO_CENTER_GAP_BRIDGE_US = 45000;
+constexpr unsigned LINE_MAP_BRIDGE_US = 75000; // Maximum continuous map guidance after leaving START.
 constexpr unsigned LINE_REACQUIRE_SAMPLES = 3;
-constexpr int LINE_SEARCH_PWM_LIMIT = 230;
-constexpr int LINE_REVERSE_PWM_LIMIT = 165;
+constexpr int LINE_SEARCH_PWM_LIMIT = 215;
+constexpr int LINE_REVERSE_PWM_LIMIT = 150;
 constexpr int LINE_LEFT_INNER_PWM = 5; // Forward duty for the inside wheel in tight left turns.
-constexpr int LINE_STEERING_HEADROOM_PWM = 100;
+constexpr int LINE_STEERING_HEADROOM_PWM = 115;
 constexpr unsigned LINE_STRAIGHT_BOOST_DELAY_US = 200000;
 constexpr int LINE_STRAIGHT_BOOST_PWM = 25;
-constexpr float LINE_STRAIGHT_BOOST_RATE = 160.0f;
+constexpr float LINE_STRAIGHT_BOOST_RATE = 150.0f;
 constexpr unsigned LINE_FINISH_MARKER_MIN_RUN_US = 4000000;
 constexpr float LINE_FINISH_MARKER_MIN_TRAVEL = 220.0f;
 constexpr unsigned LINE_FINISH_MARKER_US = 35000;
@@ -129,7 +130,7 @@ constexpr unsigned LINE_FINISH_APPROACH_HOLD_US = 150000;
 constexpr unsigned LINE_FINISH_BORDER_HOLD_US = 45000;
 constexpr unsigned LINE_FINISH_R500_ARC_US = 800000;
 constexpr unsigned LINE_FINISH_TOP_STRAIGHT_US = 350000;
-constexpr unsigned LINE_FINISH_FINAL_TURN_US = 75000;
+constexpr unsigned LINE_FINISH_FINAL_TURN_US = 55000;
 constexpr float LINE_EDGE_REVERSE_ENTER = 1.55f;
 constexpr float LINE_EDGE_REVERSE_EXIT = 1.25f;
 constexpr float LINE_DERIVATIVE_TAU_S = 0.030f;
@@ -150,9 +151,9 @@ constexpr unsigned long LINE_FOLLOW_MAX_RUN_MS = 120000; // 120 s lap budget per
 constexpr bool AUTO_LINE_MODE = false;
 constexpr unsigned long AUTO_LINE_START_DELAY_MS = 3000;
 constexpr unsigned int AUTO_LINE_DETECT_SAMPLES = 20;
-// Bật nguồn: đếm ngược 2s rồi tự tiến thẳng tối đa 1s trong ô START trắng; thấy line là bám chạy luôn.
+// Bật nguồn: đếm ngược 1.5s rồi tự tiến thẳng tối đa 1s trong ô START trắng; thấy line là bám chạy luôn.
 constexpr bool POWER_ON_LAUNCH_ENABLED = true;
-constexpr unsigned long POWER_ON_LAUNCH_DELAY_MS = 2000;
+constexpr unsigned long POWER_ON_LAUNCH_DELAY_MS = 1500;
 // true: dùng profile CAL đo trên xe ngày 26/11 (LINE_BENCH_CALIBRATION) ngay khi khởi động,
 // để GO không cần lệnh CAL=. Profile đã SAVE trong NVS vẫn được ưu tiên.
 constexpr bool LINE_USE_BENCH_CALIBRATION = true;
@@ -162,7 +163,7 @@ constexpr int MODE_BUTTON_PIN = -1; // unassigned (GPIO27 is used by MOTOR_AIN2_
 constexpr unsigned long MODE_BUTTON_DEBOUNCE_MS = 30;
 constexpr bool BOOT_START_BUTTON_ENABLED = true;
 constexpr int BOOT_START_BUTTON_PIN = 0; // Onboard ESP32 BOOT button (GPIO0, active LOW)
-constexpr unsigned long BOOT_START_COUNTDOWN_MS = 2000;
+constexpr unsigned long BOOT_START_COUNTDOWN_MS = 1500;
 // Reservations only, never initialized here. The optional test radios use onboard hardware.
 constexpr int RESERVED_ULTRASONIC_TRIG_PIN = -1; // unassigned (GPIO25 is used by MOTOR_PWMA_PIN)
 constexpr int RESERVED_ULTRASONIC_ECHO_PIN = -1; // unassigned
