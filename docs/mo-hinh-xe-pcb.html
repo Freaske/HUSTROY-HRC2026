@@ -1,0 +1,572 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Sơ đồ Kiến trúc & Mô hình Isometric — HUSTROY HRC 2026</title>
+  <style>
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Arial, sans-serif;
+      background: #efe9dc;
+      color: #1e293b;
+    }
+    .topbar {
+      position: sticky; top: 0; z-index: 20;
+      display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 10px;
+      padding: 10px 18px;
+      background: #1b365d; color: #fff;
+      box-shadow: 0 2px 10px rgba(15,23,42,0.15);
+    }
+    .topbar h1 { margin: 0; font-size: 16px; font-weight: 700; letter-spacing: 0.01em; }
+    .topbar small { display: block; font-size: 11.5px; color: #cbd5e1; font-weight: 400; }
+    .actions { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+    .btn {
+      border: 1px solid rgba(255,255,255,0.28); background: rgba(255,255,255,0.1); color: #fff;
+      padding: 6px 12px; border-radius: 7px; font-size: 12.5px; font-weight: 600; cursor: pointer;
+    }
+    .btn:hover { background: rgba(255,255,255,0.2); }
+    .btn.primary { background: #10b981; border-color: #10b981; color: #fff; }
+    .btn.primary:hover { background: #059669; }
+    .stage {
+      max-width: 1440px; margin: 16px auto; padding: 0 12px 24px;
+    }
+    .poster-frame {
+      background: #fbf7ee;
+      border: 1px solid #dfd4bf;
+      border-radius: 14px;
+      box-shadow: 0 12px 36px rgba(62, 47, 25, 0.12);
+      overflow: hidden;
+    }
+    svg#poster {
+      width: 100%; height: auto; display: block;
+    }
+    .callout-card { transition: filter 0.18s ease, transform 0.18s ease; cursor: pointer; }
+    .callout-card:hover { filter: drop-shadow(0 8px 14px rgba(15,23,42,0.16)); }
+    .note {
+      text-align: center; font-size: 12px; color: #645847; margin-top: 10px;
+    }
+  </style>
+</head>
+<body>
+  <div class="topbar">
+    <div>
+      <h1>HUSTROY HRC 2026 — Mô hình Kiến trúc Hệ thống (Bản nâng cấp PCB)</h1>
+      <small>Phong cách Isometric Technical Illustration • Gửi trực tiếp file này cho team hoặc bấm Tải ảnh PNG HD chèn vào slide</small>
+    </div>
+    <div class="actions">
+      <a href="./mo-hinh-xe-3d.html" class="btn" style="text-decoration:none;display:inline-flex;align-items:center">Mở Mô hình 3D</a>
+      <button id="btn-svg" class="btn">Tải file Vector (.SVG)</button>
+      <button id="btn-png" class="btn primary">Tải ảnh PNG HD</button>
+    </div>
+  </div>
+
+  <div class="stage">
+    <div class="poster-frame">
+      <svg id="poster" viewBox="0 0 1440 860" xmlns="http://www.w3.org/2000/svg">
+        <defs>
+          <!-- Warm isometric diamond grid paper -->
+          <pattern id="isoGrid" width="60" height="34.64" patternUnits="userSpaceOnUse">
+            <path d="M 0 17.32 L 30 0 L 60 17.32 L 30 34.64 Z" fill="none" stroke="#e9dec9" stroke-width="1"/>
+          </pattern>
+          <filter id="cardShadow" x="-10%" y="-10%" width="125%" height="130%">
+            <feDropShadow dx="0" dy="6" stdDeviation="7" flood-color="#3b2f1e" flood-opacity="0.12"/>
+          </filter>
+          <filter id="softShadow" x="-15%" y="-15%" width="140%" height="140%">
+            <feDropShadow dx="0" dy="4" stdDeviation="4" flood-color="#5c4932" flood-opacity="0.18"/>
+          </filter>
+          <linearGradient id="metalGrad" x1="0%" y1="0%" x2="100%" y2="100%">
+            <stop offset="0%" stop-color="#f1f5f9"/>
+            <stop offset="50%" stop-color="#cbd5e1"/>
+            <stop offset="100%" stop-color="#94a3b8"/>
+          </linearGradient>
+          <linearGradient id="pcbTop" x1="0%" y1="0%" x2="100%" y2="100%">
+            <stop offset="0%" stop-color="#1e7e46"/>
+            <stop offset="100%" stop-color="#14532d"/>
+          </linearGradient>
+          <linearGradient id="espTop" x1="0%" y1="0%" x2="100%" y2="100%">
+            <stop offset="0%" stop-color="#272f3d"/>
+            <stop offset="100%" stop-color="#111827"/>
+          </linearGradient>
+          <linearGradient id="redMod" x1="0%" y1="0%" x2="100%" y2="100%">
+            <stop offset="0%" stop-color="#ef4444"/>
+            <stop offset="100%" stop-color="#b91c1c"/>
+          </linearGradient>
+          <linearGradient id="blueMod" x1="0%" y1="0%" x2="100%" y2="100%">
+            <stop offset="0%" stop-color="#3b82f6"/>
+            <stop offset="100%" stop-color="#1d4ed8"/>
+          </linearGradient>
+          <linearGradient id="cyanMod" x1="0%" y1="0%" x2="100%" y2="100%">
+            <stop offset="0%" stop-color="#38bdf8"/>
+            <stop offset="100%" stop-color="#0284c7"/>
+          </linearGradient>
+        </defs>
+
+        <!-- Background paper + isometric grid -->
+        <rect width="1440" height="860" fill="#fbf7ee"/>
+        <rect width="1440" height="860" fill="url(#isoGrid)"/>
+
+        <!-- Subtle Header Title on Poster -->
+        <g transform="translate(36, 30)">
+          <rect x="0" y="0" width="352" height="62" rx="10" fill="#ffffff" stroke="#dfd4bf" stroke-width="1.5" filter="url(#cardShadow)"/>
+          <rect x="0" y="0" width="8" height="62" rx="4" fill="#1b365d"/>
+          <text x="22" y="27" font-size="16" font-weight="800" fill="#1b365d" font-family="Segoe UI, Arial, sans-serif">HUSTROY HRC 2026 · BẢN PCB</text>
+          <text x="22" y="47" font-size="12" font-weight="500" fill="#64748b" font-family="Segoe UI, Arial, sans-serif">ESP32 + TB6612FNG + 5×TCRT5000 DO + HC-SR04P</text>
+        </g>
+
+        <!-- ============================================================== -->
+        <!-- 1. PVC TRACK STRIP + 18mm LINE + 6mm SPEED BUMP + OBSTACLE     -->
+        <!-- ============================================================== -->
+        <g id="track-strip">
+          <!-- White PVC mat strip along isometric axis (bottom-right) -->
+          <polygon points="730,670 1160,422 1285,494 855,742" fill="#ffffff" stroke="#cbd5e1" stroke-width="2"/>
+          <!-- 18mm Black Line -->
+          <polygon points="782,700 1212,452 1234,465 804,713" fill="#1e293b"/>
+
+          <!-- 6mm Speed Bump (100x18x6mm) across the line -->
+          <g id="speed-bump" filter="url(#softShadow)">
+            <!-- Top face -->
+            <polygon points="996,528 1018,515 1106,566 1084,579" fill="#fbbf24" stroke="#1e293b" stroke-width="2" stroke-linejoin="round"/>
+            <!-- Left/front thickness -->
+            <polygon points="996,528 1084,579 1084,591 996,540" fill="#d97706" stroke="#1e293b" stroke-width="2" stroke-linejoin="round"/>
+            <!-- Right thickness -->
+            <polygon points="1084,579 1106,566 1106,578 1084,591" fill="#b45309" stroke="#1e293b" stroke-width="2" stroke-linejoin="round"/>
+            <!-- Stripes -->
+            <line x1="1018" y1="538" x2="1038" y2="526" stroke="#1e293b" stroke-width="2"/>
+            <line x1="1044" y1="553" x2="1064" y2="541" stroke="#1e293b" stroke-width="2"/>
+            <line x1="1070" y1="568" x2="1090" y2="556" stroke="#1e293b" stroke-width="2"/>
+          </g>
+
+          <!-- Obstacle Cylinder Ø20x50mm (yellow 3D printed) -->
+          <g id="obstacle-cyl">
+            <ellipse cx="1156" cy="510" rx="22" ry="12" fill="#9c8a6e" opacity="0.28"/>
+            <path d="M 1138 430 L 1138 504 A 18 10 0 0 0 1174 504 L 1174 430 Z" fill="#eab308" stroke="#1e293b" stroke-width="2.2"/>
+            <ellipse cx="1156" cy="430" rx="18" ry="10" fill="#fde047" stroke="#1e293b" stroke-width="2.2"/>
+            <path d="M 1146 436 L 1146 507" stroke="#fef08a" stroke-width="3" opacity="0.7" stroke-linecap="round"/>
+          </g>
+        </g>
+
+        <!-- ============================================================== -->
+        <!-- 2. SMARTPHONE MOCKUP (LEFT) — WI-FI WEB TEST (192.168.4.1)     -->
+        <!-- ============================================================== -->
+        <g id="phone-wifi" transform="translate(88, 378)" filter="url(#softShadow)">
+          <!-- Phone shadow -->
+          <ellipse cx="62" cy="252" rx="56" ry="12" fill="#8b775b" opacity="0.25"/>
+          <!-- Phone body -->
+          <rect x="0" y="0" width="124" height="242" rx="18" fill="#1e293b" stroke="#0f172a" stroke-width="2.5"/>
+          <!-- Screen -->
+          <rect x="8" y="12" width="108" height="216" rx="11" fill="#f8fafc"/>
+          <!-- URL bar -->
+          <rect x="16" y="20" width="92" height="18" rx="6" fill="#e2e8f0"/>
+          <text x="62" y="32" text-anchor="middle" font-size="9.5" font-weight="700" fill="#334155" font-family="Consolas, monospace">192.168.4.1</text>
+          <!-- Title -->
+          <text x="62" y="56" text-anchor="middle" font-size="10.5" font-weight="800" fill="#1b365d" font-family="Segoe UI, Arial, sans-serif">HUSTROY WEB</text>
+          <!-- Mini 5-sensor bar on phone -->
+          <g transform="translate(18, 66)">
+            <rect x="0" y="0" width="14" height="14" rx="3" fill="#e2e8f0" stroke="#94a3b8"/>
+            <rect x="18" y="0" width="14" height="14" rx="3" fill="#e2e8f0" stroke="#94a3b8"/>
+            <rect x="36" y="0" width="14" height="14" rx="3" fill="#10b981" stroke="#047857"/>
+            <rect x="54" y="0" width="14" height="14" rx="3" fill="#e2e8f0" stroke="#94a3b8"/>
+            <rect x="72" y="0" width="14" height="14" rx="3" fill="#e2e8f0" stroke="#94a3b8"/>
+          </g>
+          <!-- Buttons -->
+          <rect x="18" y="92" width="41" height="22" rx="5" fill="#e0f2fe" stroke="#0284c7" stroke-width="1.2"/>
+          <text x="38.5" y="106" text-anchor="middle" font-size="9.5" font-weight="700" fill="#0369a1">ARM</text>
+          <rect x="65" y="92" width="41" height="22" rx="5" fill="#dcfce7" stroke="#16a34a" stroke-width="1.2"/>
+          <text x="85.5" y="106" text-anchor="middle" font-size="9.5" font-weight="700" fill="#15803d">GO</text>
+          <rect x="18" y="120" width="88" height="24" rx="5" fill="#dc2626"/>
+          <text x="62" y="135" text-anchor="middle" font-size="10" font-weight="800" fill="#ffffff">STOP / DISARM</text>
+          <!-- Live log box -->
+          <rect x="16" y="152" width="92" height="64" rx="6" fill="#0f172a"/>
+          <text x="22" y="166" font-size="8" fill="#4ade80" font-family="Consolas, monospace">KP=44 KD=2.8</text>
+          <text x="22" y="178" font-size="8" fill="#38bdf8" font-family="Consolas, monospace">SPD=150 BIN=00100</text>
+          <text x="22" y="190" font-size="8" fill="#fbbf24" font-family="Consolas, monospace">DIST=24cm OK</text>
+          <text x="22" y="202" font-size="8" fill="#cbd5e1" font-family="Consolas, monospace">PWM L=150 R=150</text>
+          <!-- Wi-Fi waves above phone -->
+          <path d="M 102 -8 Q 118 -20 132 -6" fill="none" stroke="#f97316" stroke-width="2.5" stroke-linecap="round"/>
+          <path d="M 108 -18 Q 126 -32 144 -14" fill="none" stroke="#f97316" stroke-width="2.5" stroke-linecap="round" opacity="0.7"/>
+        </g>
+
+        <!-- ============================================================== -->
+        <!-- 3. BATTERY PACK + HARD VM SWITCH (LEFT-CENTER)                 -->
+        <!-- ============================================================== -->
+        <g id="battery-block" filter="url(#softShadow)">
+          <!-- Isometric battery box -->
+          <polygon points="275,356 365,304 438,346 348,398" fill="#334155" stroke="#1e293b" stroke-width="2.2" stroke-linejoin="round"/>
+          <polygon points="275,356 348,398 348,434 275,392" fill="#1e293b" stroke="#0f172a" stroke-width="2.2" stroke-linejoin="round"/>
+          <polygon points="348,398 438,346 438,382 348,434" fill="#0f172a" stroke="#0f172a" stroke-width="2.2" stroke-linejoin="round"/>
+          <!-- Yellow safety label on battery -->
+          <polygon points="292,374 334,398 334,418 292,394" fill="#facc15" stroke="#1e293b" stroke-width="1.5"/>
+          <text x="313" y="401" text-anchor="middle" font-size="10" font-weight="800" fill="#1e293b" transform="skewY(30) translate(0, -181)">PIN VM</text>
+          <!-- Red VM hard switch mounted on top -->
+          <polygon points="354,324 384,307 404,319 374,336" fill="#ef4444" stroke="#1e293b" stroke-width="2"/>
+          <polygon points="354,324 374,336 374,347 354,335" fill="#b91c1c" stroke="#1e293b" stroke-width="2"/>
+          <polygon points="374,336 404,319 404,330 374,347" fill="#991b1b" stroke="#1e293b" stroke-width="2"/>
+          <text x="379" y="325" text-anchor="middle" font-size="8.5" font-weight="800" fill="#fff">SW VM</text>
+        </g>
+
+        <!-- ============================================================== -->
+        <!-- 4. CENTRAL CUSTOM 2-LAYER GREEN PCB (92×72mm) + ESP32 + TB6612 -->
+        <!-- ============================================================== -->
+        <g id="main-pcb" filter="url(#softShadow)">
+          <!-- Ground shadow -->
+          <polygon points="462,486 732,330 916,436 646,592" fill="#8b775b" opacity="0.22"/>
+
+          <!-- 4 Brass M3 Standoffs underneath -->
+          <g fill="#ca8a04" stroke="#1e293b" stroke-width="1.8">
+            <rect x="478" y="458" width="10" height="24" rx="2"/>
+            <rect x="640" y="552" width="10" height="24" rx="2"/>
+            <rect x="892" y="410" width="10" height="24" rx="2"/>
+          </g>
+
+          <!-- PCB Green Board (2-layer) -->
+          <polygon points="462,454 732,298 916,404 646,560" fill="url(#pcbTop)" stroke="#1e293b" stroke-width="2.5" stroke-linejoin="round"/>
+          <polygon points="462,454 646,560 646,570 462,464" fill="#14532d" stroke="#1e293b" stroke-width="2.2" stroke-linejoin="round"/>
+          <polygon points="646,560 916,404 916,414 646,570" fill="#0f3f22" stroke="#1e293b" stroke-width="2.2" stroke-linejoin="round"/>
+
+          <!-- Gold M3 Mounting Holes -->
+          <g fill="#facc15" stroke="#1e293b" stroke-width="1.5">
+            <ellipse cx="486" cy="454" rx="7" ry="4"/><ellipse cx="486" cy="454" rx="3.2" ry="1.8" fill="#fbf7ee"/>
+            <ellipse cx="732" cy="312" rx="7" ry="4"/><ellipse cx="732" cy="312" rx="3.2" ry="1.8" fill="#fbf7ee"/>
+            <ellipse cx="892" cy="404" rx="7" ry="4"/><ellipse cx="892" cy="404" rx="3.2" ry="1.8" fill="#fbf7ee"/>
+            <ellipse cx="646" cy="546" rx="7" ry="4"/><ellipse cx="646" cy="546" rx="3.2" ry="1.8" fill="#fbf7ee"/>
+          </g>
+
+          <!-- Copper PCB Traces on surface -->
+          <g fill="none" stroke="#4ade80" stroke-width="2.2" opacity="0.75" stroke-linecap="round">
+            <polyline points="620,440 676,408 712,428"/>
+            <polyline points="632,447 684,417 720,437"/>
+            <polyline points="644,454 692,426 728,446"/>
+            <polyline points="656,461 700,435 736,455"/>
+          </g>
+          <g fill="none" stroke="#fde047" stroke-width="3" opacity="0.85" stroke-linecap="round">
+            <polyline points="750,362 798,334 836,356"/>
+            <polyline points="762,370 810,342 848,364"/>
+          </g>
+
+          <!-- 2 Cylindrical Electrolytic Filter Capacitors (220-470uF) -->
+          <g id="capacitors">
+            <path d="M 656 346 L 656 376 A 12 7 0 0 0 680 376 L 680 346 Z" fill="#1e293b" stroke="#0f172a" stroke-width="2"/>
+            <ellipse cx="668" cy="346" rx="12" ry="7" fill="#cbd5e1" stroke="#1e293b" stroke-width="2"/>
+            <line x1="662" y1="346" x2="674" y2="346" stroke="#64748b" stroke-width="1.5"/>
+            <path d="M 688 328 L 688 358 A 12 7 0 0 0 712 358 L 712 328 Z" fill="#1e293b" stroke="#0f172a" stroke-width="2"/>
+            <ellipse cx="700" cy="328" rx="12" ry="7" fill="#cbd5e1" stroke="#1e293b" stroke-width="2"/>
+            <line x1="694" y1="328" x2="706" y2="328" stroke="#64748b" stroke-width="1.5"/>
+          </g>
+
+          <!-- ESP32 DevKit 30-pin mounted on PCB -->
+          <g id="esp32-board">
+            <!-- Board base -->
+            <polygon points="508,434 624,367 694,407 578,474" fill="url(#espTop)" stroke="#0f172a" stroke-width="2.2" stroke-linejoin="round"/>
+            <polygon points="508,434 578,474 578,486 508,446" fill="#0f172a" stroke="#0f172a" stroke-width="2"/>
+            <polygon points="578,474 694,407 694,419 578,486" fill="#1e293b" stroke="#0f172a" stroke-width="2"/>
+            <!-- Silver ESP-WROOM-32 Metal RF Shield -->
+            <polygon points="570,398 628,365 674,391 616,424" fill="url(#metalGrad)" stroke="#1e293b" stroke-width="1.8"/>
+            <polygon points="570,398 616,424 616,431 570,405" fill="#94a3b8" stroke="#1e293b" stroke-width="1.5"/>
+            <polygon points="616,424 674,391 674,398 616,431" fill="#64748b" stroke="#1e293b" stroke-width="1.5"/>
+            <text x="618" y="399" text-anchor="middle" font-size="9.5" font-weight="800" fill="#334155" font-family="Consolas, monospace">ESP32</text>
+            <!-- USB-C Port at rear (-X) -->
+            <polygon points="522,442 542,431 556,439 536,450" fill="#cbd5e1" stroke="#1e293b" stroke-width="1.6"/>
+            <polygon points="522,442 536,450 536,457 522,449" fill="#64748b" stroke="#1e293b" stroke-width="1.6"/>
+            <!-- BOOT & EN micro buttons -->
+            <rect x="546" y="446" width="8" height="6" rx="1.5" fill="#f8fafc" stroke="#1e293b" stroke-width="1.2"/>
+            <rect x="560" y="454" width="8" height="6" rx="1.5" fill="#f8fafc" stroke="#1e293b" stroke-width="1.2"/>
+            <!-- Pin header dots along 2 sides -->
+            <g fill="#facc15">
+              <circle cx="530" cy="426" r="2.2"/><circle cx="542" cy="419" r="2.2"/><circle cx="554" cy="412" r="2.2"/>
+              <circle cx="566" cy="405" r="2.2"/><circle cx="578" cy="398" r="2.2"/><circle cx="590" cy="391" r="2.2"/>
+              <circle cx="586" cy="462" r="2.2"/><circle cx="598" cy="455" r="2.2"/><circle cx="610" cy="448" r="2.2"/>
+              <circle cx="622" cy="441" r="2.2"/><circle cx="634" cy="434" r="2.2"/><circle cx="646" cy="427" r="2.2"/>
+            </g>
+          </g>
+
+          <!-- Red TB6612FNG Dual Motor Driver on PCB -->
+          <g id="tb6612-board">
+            <polygon points="712,418 784,376 842,410 770,452" fill="url(#redMod)" stroke="#1e293b" stroke-width="2.2" stroke-linejoin="round"/>
+            <polygon points="712,418 770,452 770,462 712,428" fill="#991b1b" stroke="#1e293b" stroke-width="2"/>
+            <polygon points="770,452 842,410 842,420 770,462" fill="#7f1d1d" stroke="#1e293b" stroke-width="2"/>
+            <!-- Center IC chip -->
+            <polygon points="756,412 778,399 798,411 776,424" fill="#1e293b" stroke="#0f172a" stroke-width="1.5"/>
+            <text x="777" y="440" text-anchor="middle" font-size="9" font-weight="800" fill="#ffffff" font-family="Consolas, monospace">TB6612FNG</text>
+          </g>
+
+          <!-- 10k STBY Pull-down + Voltage Divider 1k/2k resistors -->
+          <g id="resistors">
+            <rect x="708" y="468" width="22" height="8" rx="3" fill="#fde68a" stroke="#1e293b" stroke-width="1.5" transform="rotate(-30 719 472)"/>
+            <rect x="742" y="486" width="22" height="8" rx="3" fill="#93c5fd" stroke="#1e293b" stroke-width="1.5" transform="rotate(-30 753 490)"/>
+            <text x="760" y="512" font-size="9.5" font-weight="700" fill="#dcfce7" font-family="Consolas, monospace">1k/2k ECHO</text>
+          </g>
+        </g>
+
+        <!-- ============================================================== -->
+        <!-- 5. 2x N20 METAL GEAR MOTORS + WIDE RUBBER WHEELS (TOP-RIGHT)   -->
+        <!-- ============================================================== -->
+        <g id="motors-block" filter="url(#softShadow)">
+          <!-- Motor Right (Channel A) -->
+          <g transform="translate(860, 214)">
+            <ellipse cx="44" cy="70" rx="34" ry="12" fill="#8b775b" opacity="0.22"/>
+            <!-- Rubber Tire Cylinder -->
+            <path d="M 10 38 L 10 62 A 28 16 0 0 0 66 62 L 66 38 Z" fill="#1e293b" stroke="#0f172a" stroke-width="2.2"/>
+            <ellipse cx="38" cy="38" rx="28" ry="16" fill="#334155" stroke="#0f172a" stroke-width="2.2"/>
+            <ellipse cx="38" cy="38" rx="13" ry="7.5" fill="#94a3b8" stroke="#1e293b" stroke-width="1.8"/>
+            <!-- N20 Metal Gearbox -->
+            <polygon points="62,24 94,6 112,16 80,34" fill="#e2e8f0" stroke="#1e293b" stroke-width="2"/>
+            <polygon points="62,24 80,34 80,48 62,38" fill="#cbd5e1" stroke="#1e293b" stroke-width="2"/>
+            <polygon points="80,34 112,16 112,30 80,48" fill="#ca8a04" stroke="#1e293b" stroke-width="2"/>
+            <text x="86" y="64" font-size="10.5" font-weight="800" fill="#1b365d">N20 PHẢI (A)</text>
+          </g>
+
+          <!-- Motor Left (Channel B) -->
+          <g transform="translate(998, 286)">
+            <ellipse cx="44" cy="70" rx="34" ry="12" fill="#8b775b" opacity="0.22"/>
+            <path d="M 10 38 L 10 62 A 28 16 0 0 0 66 62 L 66 38 Z" fill="#1e293b" stroke="#0f172a" stroke-width="2.2"/>
+            <ellipse cx="38" cy="38" rx="28" ry="16" fill="#334155" stroke="#0f172a" stroke-width="2.2"/>
+            <ellipse cx="38" cy="38" rx="13" ry="7.5" fill="#94a3b8" stroke="#1e293b" stroke-width="1.8"/>
+            <polygon points="62,24 94,6 112,16 80,34" fill="#e2e8f0" stroke="#1e293b" stroke-width="2"/>
+            <polygon points="62,24 80,34 80,48 62,38" fill="#cbd5e1" stroke="#1e293b" stroke-width="2"/>
+            <polygon points="80,34 112,16 112,30 80,48" fill="#ca8a04" stroke="#1e293b" stroke-width="2"/>
+            <text x="84" y="64" font-size="10.5" font-weight="800" fill="#1b365d">N20 TRÁI (B)</text>
+          </g>
+        </g>
+
+        <!-- ============================================================== -->
+        <!-- 6. 5x TCRT5000 DO SENSOR BAR (ELEVATED 9mm OVER 6mm BUMP)      -->
+        <!-- ============================================================== -->
+        <g id="tcrt-bar" filter="url(#softShadow)">
+          <!-- Bar base holding 5 blue modules over the black line -->
+          <polygon points="828,576 876,548 1004,622 956,650" fill="url(#blueMod)" stroke="#1e293b" stroke-width="2.2" stroke-linejoin="round"/>
+          <polygon points="828,576 956,650 956,662 828,588" fill="#1e3a8a" stroke="#1e293b" stroke-width="2" stroke-linejoin="round"/>
+          <polygon points="956,650 1004,622 1004,634 956,662" fill="#172554" stroke="#1e293b" stroke-width="2" stroke-linejoin="round"/>
+          <!-- 5 individual trimpots & green LEDs -->
+          <g>
+            <!-- S1..S5 trimpots -->
+            <rect x="854" y="566" width="12" height="10" rx="2" fill="#38bdf8" stroke="#1e293b" stroke-width="1.4"/>
+            <rect x="880" y="581" width="12" height="10" rx="2" fill="#38bdf8" stroke="#1e293b" stroke-width="1.4"/>
+            <rect x="906" y="596" width="12" height="10" rx="2" fill="#38bdf8" stroke="#1e293b" stroke-width="1.4"/>
+            <rect x="932" y="611" width="12" height="10" rx="2" fill="#38bdf8" stroke="#1e293b" stroke-width="1.4"/>
+            <rect x="958" y="626" width="12" height="10" rx="2" fill="#38bdf8" stroke="#1e293b" stroke-width="1.4"/>
+            <!-- Status LEDs -->
+            <circle cx="874" cy="566" r="3.2" fill="#4ade80" stroke="#1e293b" stroke-width="1"/>
+            <circle cx="900" cy="581" r="3.2" fill="#4ade80" stroke="#1e293b" stroke-width="1"/>
+            <circle cx="926" cy="596" r="3.2" fill="#1e293b" stroke="#1e293b" stroke-width="1"/>
+            <circle cx="952" cy="611" r="3.2" fill="#4ade80" stroke="#1e293b" stroke-width="1"/>
+            <circle cx="978" cy="626" r="3.2" fill="#4ade80" stroke="#1e293b" stroke-width="1"/>
+          </g>
+          <!-- 9mm clearance indicator -->
+          <line x1="948" y1="664" x2="948" y2="684" stroke="#dc2626" stroke-width="2"/>
+          <text x="956" y="680" font-size="11" font-weight="800" fill="#dc2626">Gầm 9 mm (&gt; gờ 6 mm)</text>
+        </g>
+
+        <!-- ============================================================== -->
+        <!-- 7. ULTRASONIC HC-SR04P (MOUNTED AT H=28mm POINTING AT OBSTACLE)-->
+        <!-- ============================================================== -->
+        <g id="ultrasonic-mod" filter="url(#softShadow)">
+          <!-- Blue upright PCB -->
+          <polygon points="932,494 996,531 996,568 932,531" fill="url(#cyanMod)" stroke="#1e293b" stroke-width="2.2" stroke-linejoin="round"/>
+          <polygon points="932,494 940,489 1004,526 996,531" fill="#7dd3fc" stroke="#1e293b" stroke-width="1.8"/>
+          <polygon points="996,531 1004,526 1004,563 996,568" fill="#0369a1" stroke="#1e293b" stroke-width="1.8"/>
+          <!-- 2 Silver Cylindrical Transducers -->
+          <ellipse cx="952" cy="520" rx="11" ry="14" fill="#cbd5e1" stroke="#1e293b" stroke-width="2" transform="rotate(-15 952 520)"/>
+          <ellipse cx="955" cy="518" rx="6.5" ry="9" fill="#475569" stroke="#1e293b" stroke-width="1.4" transform="rotate(-15 955 518)"/>
+          <ellipse cx="980" cy="536" rx="11" ry="14" fill="#cbd5e1" stroke="#1e293b" stroke-width="2" transform="rotate(-15 980 536)"/>
+          <ellipse cx="983" cy="534" rx="6.5" ry="9" fill="#475569" stroke="#1e293b" stroke-width="1.4" transform="rotate(-15 983 534)"/>
+          <!-- Ultrasonic detection wave pointing to cylinder -->
+          <path d="M 998 518 L 1134 452" stroke="#0284c7" stroke-width="2.5" stroke-dasharray="7 5"/>
+          <path d="M 1034 488 Q 1044 498 1038 510" fill="none" stroke="#0284c7" stroke-width="2.2" stroke-linecap="round"/>
+          <path d="M 1064 472 Q 1076 485 1070 499" fill="none" stroke="#0284c7" stroke-width="2.2" stroke-linecap="round" opacity="0.75"/>
+          <path d="M 1094 457 Q 1108 472 1102 488" fill="none" stroke="#0284c7" stroke-width="2.2" stroke-linecap="round" opacity="0.5"/>
+        </g>
+
+        <!-- ============================================================== -->
+        <!-- 8. CLEAN 3D COLOR-CODED ROUTED CABLES (OUTLINED LIKE REF IMG)  -->
+        <!-- ============================================================== -->
+        <g id="cables" fill="none" stroke-linecap="round" stroke-linejoin="round">
+          <!-- Power VM (Red & Black thick cables: Battery -> PCB VM) -->
+          <path d="M 412,354 C 455,330 495,355 540,382" stroke="#1e293b" stroke-width="8"/>
+          <path d="M 412,354 C 455,330 495,355 540,382" stroke="#dc2626" stroke-width="4.5"/>
+          <path d="M 422,366 C 462,344 498,368 532,390" stroke="#1e293b" stroke-width="8"/>
+          <path d="M 422,366 C 462,344 498,368 532,390" stroke="#475569" stroke-width="4.5"/>
+
+          <!-- TB6612 -> Motor Right (A) -->
+          <path d="M 806,390 C 830,340 855,305 882,276" stroke="#1e293b" stroke-width="7"/>
+          <path d="M 806,390 C 830,340 855,305 882,276" stroke="#f59e0b" stroke-width="4"/>
+          <path d="M 818,397 C 842,348 867,313 894,284" stroke="#1e293b" stroke-width="7"/>
+          <path d="M 818,397 C 842,348 867,313 894,284" stroke="#2563eb" stroke-width="4"/>
+
+          <!-- TB6612 -> Motor Left (B) -->
+          <path d="M 830,404 C 895,382 952,360 1012,342" stroke="#1e293b" stroke-width="7"/>
+          <path d="M 830,404 C 895,382 952,360 1012,342" stroke="#10b981" stroke-width="4"/>
+          <path d="M 838,412 C 902,390 958,370 1020,352" stroke="#1e293b" stroke-width="7"/>
+          <path d="M 838,412 C 902,390 958,370 1020,352" stroke="#94a3b8" stroke-width="4"/>
+
+          <!-- PCB Front -> 5x TCRT5000 Ribbon Bundle -->
+          <path d="M 730,515 C 770,545 805,570 842,582" stroke="#1e293b" stroke-width="6.5"/>
+          <path d="M 730,515 C 770,545 805,570 842,582" stroke="#ef4444" stroke-width="3.5"/>
+          <path d="M 744,507 C 784,537 819,562 856,574" stroke="#1e293b" stroke-width="6.5"/>
+          <path d="M 744,507 C 784,537 819,562 856,574" stroke="#f59e0b" stroke-width="3.5"/>
+          <path d="M 758,499 C 798,529 833,554 870,566" stroke="#1e293b" stroke-width="6.5"/>
+          <path d="M 758,499 C 798,529 833,554 870,566" stroke="#22c55e" stroke-width="3.5"/>
+          <path d="M 772,491 C 812,521 847,546 884,558" stroke="#1e293b" stroke-width="6.5"/>
+          <path d="M 772,491 C 812,521 847,546 884,558" stroke="#3b82f6" stroke-width="3.5"/>
+
+          <!-- PCB -> Ultrasonic HC-SR04P (4-wire bundle) -->
+          <path d="M 845,450 C 885,465 908,488 934,508" stroke="#1e293b" stroke-width="6.5"/>
+          <path d="M 845,450 C 885,465 908,488 934,508" stroke="#06b6d4" stroke-width="3.5"/>
+          <path d="M 854,443 C 894,458 917,481 942,501" stroke="#1e293b" stroke-width="6.5"/>
+          <path d="M 854,443 C 894,458 917,481 942,501" stroke="#a855f7" stroke-width="3.5"/>
+        </g>
+
+        <!-- ============================================================== -->
+        <!-- 9. FLOATING CALLOUT CARDS + DASHED LEADERS + ANCHOR DOTS       -->
+        <!-- ============================================================== -->
+
+        <!-- Callout 1: WI-FI WEB TEST & BLUETOOTH (NAM) — Top Left -->
+        <path d="M 150,378 L 150,235 L 210,235" fill="none" stroke="#f97316" stroke-width="2.5" stroke-dasharray="6 5"/>
+        <circle cx="150" cy="378" r="8" fill="#f97316" stroke="#ffffff" stroke-width="3"/>
+        <g class="callout-card" transform="translate(36, 122)" filter="url(#cardShadow)">
+          <rect x="0" y="0" width="290" height="126" rx="12" fill="#ffffff" stroke="#fed7aa" stroke-width="1.8"/>
+          <rect x="14" y="14" width="32" height="32" rx="8" fill="#fff7ed"/>
+          <text x="30" y="35" text-anchor="middle" font-size="16">📶</text>
+          <text x="56" y="28" font-size="13" font-weight="800" fill="#c2410c">WI-FI WEB &amp; SIÊU ÂM (NAM)</text>
+          <text x="56" y="45" font-size="11.5" font-weight="600" fill="#64748b">Không cần cáp USB khi test sân</text>
+          <text x="16" y="68" font-size="11.5" fill="#334155">• Build <tspan font-family="Consolas" font-weight="700">esp32dev-wifi</tspan> → mở 192.168.4.1</text>
+          <text x="16" y="86" font-size="11.5" fill="#334155">• Đọc siêu âm bằng <tspan font-weight="700">attachInterrupt</tspan></text>
+          <text x="16" y="104" font-size="11.5" fill="#334155">• Né trụ Ø20×50 mm &amp; bắt lại line &lt; 2 s</text>
+        </g>
+
+        <!-- Callout 2: PCB 2 LỚP & NGUỒN (BẠN) — Top Center -->
+        <path d="M 605,375 L 555,198" fill="none" stroke="#16a34a" stroke-width="2.5" stroke-dasharray="6 5"/>
+        <circle cx="605" cy="375" r="8" fill="#16a34a" stroke="#ffffff" stroke-width="3"/>
+        <g class="callout-card" transform="translate(375, 42)" filter="url(#cardShadow)">
+          <rect x="0" y="0" width="340" height="148" rx="12" fill="#ffffff" stroke="#bbf7d0" stroke-width="1.8"/>
+          <rect x="14" y="14" width="32" height="32" rx="8" fill="#f0fdf4"/>
+          <text x="30" y="35" text-anchor="middle" font-size="16">⚡</text>
+          <text x="56" y="28" font-size="13" font-weight="800" fill="#15803d">PCB 2 LỚP &amp; NGUỒN (TEAM ĐIỆN)</text>
+          <text x="56" y="45" font-size="11.5" font-weight="600" fill="#64748b">Vẽ EasyEDA · Deadline đặt in tối 10/12</text>
+          <text x="16" y="69" font-size="11.5" fill="#334155">• Kích thước 92×72 mm, header cái thay nóng</text>
+          <text x="16" y="87" font-size="11.5" fill="#334155">• Tụ lọc 220–470 µF + công tắc cứng VM</text>
+          <text x="16" y="105" font-size="11.5" fill="#334155">• Trở kéo xuống STBY 10 kΩ + cầu chia áp 1k/2k</text>
+          <text x="16" y="123" font-size="11.5" fill="#334155">• Mở chiều lùi bánh trái (kênh B: 19/21/4)</text>
+        </g>
+
+        <!-- Callout 3: CƠ KHÍ & GỜ GIẢM TỐC 6mm (THẮNG) — Top Right -->
+        <path d="M 946,246 L 946,162" fill="none" stroke="#dc2626" stroke-width="2.5" stroke-dasharray="6 5"/>
+        <circle cx="946" cy="246" r="8" fill="#dc2626" stroke="#ffffff" stroke-width="3"/>
+        <g class="callout-card" transform="translate(765, 36)" filter="url(#cardShadow)">
+          <rect x="0" y="0" width="335" height="132" rx="12" fill="#ffffff" stroke="#fecaca" stroke-width="1.8"/>
+          <rect x="14" y="14" width="32" height="32" rx="8" fill="#fef2f2"/>
+          <text x="30" y="35" text-anchor="middle" font-size="16">⚙️</text>
+          <text x="56" y="28" font-size="13" font-weight="800" fill="#b91c1c">CƠ KHÍ &amp; VƯỢT GỜ 6 MM (THẮNG)</text>
+          <text x="56" y="45" font-size="11.5" font-weight="600" fill="#64748b">Tổng xe 155×116 mm (≤ 250×250 mm)</text>
+          <text x="16" y="69" font-size="11.5" fill="#334155">• Ghép PCB lên 4 trụ đồng M3 (nhận .STEP)</text>
+          <text x="16" y="87" font-size="11.5" fill="#334155">• Nâng gầm 5 mắt TCRT5000 lên <tspan font-weight="700">9 mm</tspan></text>
+          <text x="16" y="105" font-size="11.5" fill="#334155">• Test 3 gờ 100×18×6 mm; gắn siêu âm H=28 mm</text>
+        </g>
+
+        <!-- Callout 4: ĐẢO MÀU & MẤT LINE (PHÚ) — Bottom Left -->
+        <path d="M 885,625 L 555,738 L 400,738" fill="none" stroke="#2563eb" stroke-width="2.5" stroke-dasharray="6 5"/>
+        <circle cx="885" cy="625" r="8" fill="#2563eb" stroke="#ffffff" stroke-width="3"/>
+        <g class="callout-card" transform="translate(36, 668)" filter="url(#cardShadow)">
+          <rect x="0" y="0" width="370" height="148" rx="12" fill="#ffffff" stroke="#bfdbfe" stroke-width="1.8"/>
+          <rect x="14" y="14" width="32" height="32" rx="8" fill="#eff6ff"/>
+          <text x="30" y="35" text-anchor="middle" font-size="16">🧠</text>
+          <text x="56" y="28" font-size="13" font-weight="800" fill="#1d4ed8">GIẢI THUẬT BÁM LINE V5 (PHÚ)</text>
+          <text x="56" y="45" font-size="11.5" font-weight="600" fill="#64748b">Vòng lặp 200 Hz · Test ngay trên sim/run.py</text>
+          <text x="16" y="69" font-size="11.5" fill="#334155">• <tspan font-weight="700">Đảo màu (350–500 mm):</tspan> nhận 11011 → đảo bit</text>
+          <text x="16" y="87" font-size="11.5" fill="#334155">• <tspan font-weight="700">Mất line (50–70 mm):</tspan> giữ thẳng 120–180 ms</text>
+          <text x="16" y="105" font-size="11.5" fill="#334155">• Bỏ dừng nhầm 11111 ở mép đảo màu &amp; gờ 6 mm</text>
+          <text x="16" y="123" font-size="11.5" fill="#334155">• Tách logic ô đích khỏi bản đồ sa bàn cũ</text>
+        </g>
+
+        <!-- Callout 5: VẬT CẢN & GỜ GIẢM TỐC — Middle Right -->
+        <path d="M 1156,422 L 1190,260" fill="none" stroke="#eab308" stroke-width="2.5" stroke-dasharray="6 5"/>
+        <circle cx="1156" cy="422" r="8" fill="#eab308" stroke="#ffffff" stroke-width="3"/>
+        <g class="callout-card" transform="translate(1135, 164)" filter="url(#cardShadow)">
+          <rect x="0" y="0" width="270" height="122" rx="12" fill="#ffffff" stroke="#fde68a" stroke-width="1.8"/>
+          <rect x="14" y="14" width="30" height="30" rx="8" fill="#fefce8"/>
+          <text x="29" y="34" text-anchor="middle" font-size="15">🚧</text>
+          <text x="52" y="28" font-size="12.5" font-weight="800" fill="#a16207">THỬ THÁCH VÒNG LOẠI</text>
+          <text x="52" y="44" font-size="11" font-weight="600" fill="#64748b">Dự kiến thi ngày 19/12/2026</text>
+          <text x="16" y="68" font-size="11.5" fill="#334155">• Vật cản: Trụ Ø20×50 / Hộp 20×20×50</text>
+          <text x="16" y="86" font-size="11.5" fill="#334155">• Gờ giảm tốc: 3 gờ 100×18×6 mm</text>
+          <text x="16" y="104" font-size="11.5" fill="#334155">• Mất line ≥ 3 s = DNF · Ô đích 300×300</text>
+        </g>
+
+        <!-- ============================================================== -->
+        <!-- 10. MINI SCHEMATIC INSET CARD (BOTTOM RIGHT, LIKE REF IMAGE)   -->
+        <!-- ============================================================== -->
+        <g id="schematic-inset" transform="translate(1070, 616)" filter="url(#cardShadow)">
+          <rect x="0" y="0" width="335" height="210" rx="12" fill="#ffffff" stroke="#cbd5e1" stroke-width="1.8"/>
+          <rect x="0" y="0" width="335" height="32" rx="12" fill="#f1f5f9"/>
+          <rect x="0" y="20" width="335" height="12" fill="#f1f5f9"/>
+          <line x1="0" y1="32" x2="335" y2="32" stroke="#e2e8f0" stroke-width="1.5"/>
+          <text x="16" y="21" font-size="11.5" font-weight="800" fill="#475569" letter-spacing="0.06em" font-family="Consolas, monospace">// SCHEMATIC PINOUT (ESP32)</text>
+
+          <!-- Mini block diagram inside schematic card -->
+          <rect x="14" y="46" width="96" height="148" rx="6" fill="#f8fafc" stroke="#1e293b" stroke-width="1.5"/>
+          <text x="62" y="64" text-anchor="middle" font-size="11" font-weight="800" fill="#1b365d">ESP32</text>
+          <text x="22" y="84" font-size="9.5" font-family="Consolas" fill="#334155">25,22,27 ──▶</text>
+          <text x="22" y="102" font-size="9.5" font-family="Consolas" fill="#334155">19,21,4  ──▶</text>
+          <text x="22" y="120" font-size="9.5" font-family="Consolas" fill="#334155">GPIO 23  ──▶</text>
+          <text x="22" y="144" font-size="9.5" font-family="Consolas" fill="#1d4ed8">36..33   ◀──</text>
+          <text x="22" y="168" font-size="9.5" font-family="Consolas" fill="#0284c7">18 / 26  ◀─▶</text>
+          <text x="22" y="184" font-size="9.5" font-family="Consolas" fill="#64748b">0 / 2    BOOT</text>
+
+          <!-- Right sub-blocks in schematic -->
+          <rect x="134" y="48" width="186" height="62" rx="6" fill="#fef2f2" stroke="#dc2626" stroke-width="1.3"/>
+          <text x="144" y="65" font-size="10.5" font-weight="800" fill="#b91c1c">TB6612FNG (PWM 20kHz)</text>
+          <text x="144" y="81" font-size="9.5" font-family="Consolas" fill="#334155">A(Phải):25/22/27 · B(Trái):19/21/4</text>
+          <text x="144" y="96" font-size="9.5" font-family="Consolas" fill="#334155">STBY:23 + 10kΩ→GND · VM+220µF</text>
+
+          <rect x="134" y="118" width="186" height="34" rx="6" fill="#eff6ff" stroke="#2563eb" stroke-width="1.3"/>
+          <text x="144" y="133" font-size="10" font-weight="800" fill="#1d4ed8">5× TCRT5000 (DO, 3V3)</text>
+          <text x="144" y="146" font-size="9.5" font-family="Consolas" fill="#334155">S1→S5: 36, 35, 34, 32, 33</text>
+
+          <rect x="134" y="160" width="186" height="34" rx="6" fill="#ecfeff" stroke="#0284c7" stroke-width="1.3"/>
+          <text x="144" y="175" font-size="10" font-weight="800" fill="#0369a1">HC-SR04P (Siêu âm)</text>
+          <text x="144" y="188" font-size="9.5" font-family="Consolas" fill="#334155">TRIG:18 · ECHO:26 (chia áp 1k/2k)</text>
+
+          <!-- Connector lines -->
+          <line x1="110" y1="80" x2="134" y2="80" stroke="#dc2626" stroke-width="1.8"/>
+          <line x1="110" y1="138" x2="134" y2="138" stroke="#2563eb" stroke-width="1.8"/>
+          <line x1="110" y1="176" x2="134" y2="176" stroke="#0284c7" stroke-width="1.8"/>
+        </g>
+      </svg>
+    </div>
+    <p class="note">Mở trực tiếp bằng Chrome / Edge / Safari (không cần Internet) • Bấm <strong>Tải ảnh PNG HD</strong> ở góc trên để lưu ảnh sắc nét 2880×1720 px đưa vào slide họp tối nay.</p>
+  </div>
+
+  <script>
+    const svgEl = document.getElementById("poster");
+
+    document.getElementById("btn-svg").addEventListener("click", () => {
+      const data = new XMLSerializer().serializeToString(svgEl);
+      const blob = new Blob([data], { type: "image/svg+xml;charset=utf-8" });
+      const a = document.createElement("a");
+      a.href = URL.createObjectURL(blob);
+      a.download = "HUSTROY-HRC2026-Architecture-PCB.svg";
+      a.click();
+    });
+
+    document.getElementById("btn-png").addEventListener("click", () => {
+      const data = new XMLSerializer().serializeToString(svgEl);
+      const blob = new Blob([data], { type: "image/svg+xml;charset=utf-8" });
+      const url = URL.createObjectURL(blob);
+      const img = new Image();
+      img.onload = () => {
+        const c = document.createElement("canvas");
+        c.width = 2880; c.height = 1720; // 2x HD export
+        const ctx = c.getContext("2d");
+        ctx.drawImage(img, 0, 0, c.width, c.height);
+        URL.revokeObjectURL(url);
+        const a = document.createElement("a");
+        a.download = "HUSTROY-HRC2026-Architecture-PCB-HD.png";
+        a.href = c.toDataURL("image/png");
+        a.click();
+      };
+      img.src = url;
+    });
+  </script>
+</body>
+</html>

@@ -1,0 +1,720 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>HUSTROY HRC 2026 — Mô hình 3D Studio (Three.js PBR + HDRI)</title>
+  <style>
+    * { box-sizing: border-box; }
+    html, body {
+      margin: 0; padding: 0; width: 100%; height: 100%; overflow: hidden;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Arial, sans-serif;
+      background: #0b1120; color: #f8fafc;
+    }
+    #viewport { width: 100vw; height: 100vh; display: block; cursor: grab; }
+    #viewport:active { cursor: grabbing; }
+
+    .hud-top {
+      position: fixed; top: 14px; left: 14px; right: 14px; z-index: 10;
+      display: flex; flex-wrap: wrap; justify-content: space-between; align-items: flex-start; gap: 10px;
+      pointer-events: none;
+    }
+    .panel {
+      pointer-events: auto;
+      background: rgba(15, 23, 42, 0.78);
+      backdrop-filter: blur(14px);
+      border: 1px solid rgba(148, 163, 184, 0.22);
+      border-radius: 12px;
+      padding: 12px 15px;
+      box-shadow: 0 12px 32px rgba(0, 0, 0, 0.32);
+    }
+    .brand h1 { margin: 0; font-size: 16px; font-weight: 800; letter-spacing: 0.01em; color: #fff; }
+    .brand p { margin: 3px 0 0; font-size: 12px; color: #94a3b8; }
+    .chips { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
+    .chip {
+      font-size: 11px; font-family: ui-monospace, Consolas, monospace;
+      padding: 3px 8px; border-radius: 6px;
+      background: rgba(56, 189, 248, 0.14); border: 1px solid rgba(56, 189, 248, 0.35); color: #7dd3fc;
+    }
+
+    .controls { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+    .btn {
+      border: 1px solid rgba(148,163,184,0.28); background: rgba(30,41,59,0.88); color: #e2e8f0;
+      padding: 6px 11px; border-radius: 7px; font-size: 12px; font-weight: 600; cursor: pointer;
+      transition: all 0.15s;
+    }
+    .btn:hover { background: #334155; border-color: #60a5fa; color: #fff; }
+    .btn.active { background: #2563eb; border-color: #3b82f6; color: #fff; }
+    .btn.green { background: #059669; border-color: #10b981; color: #fff; }
+    .btn.green:hover { background: #047857; }
+
+    /* Right Floating Inspector (Raycasting) */
+    .inspector {
+      position: fixed; right: 14px; top: 94px; width: 300px; z-index: 10;
+      max-height: calc(100vh - 180px); overflow-y: auto;
+    }
+    @media (max-width: 760px) { .inspector { display: none; } }
+    .insp-head { display: flex; justify-content: space-between; align-items: center; gap: 8px; margin-bottom: 6px; }
+    .insp-badge {
+      font-size: 10.5px; font-weight: 700; padding: 2px 8px; border-radius: 99px;
+      background: rgba(56,189,248,0.18); color: #7dd3fc; border: 1px solid rgba(56,189,248,0.35);
+    }
+    .insp-title { margin: 0 0 6px; font-size: 14.5px; font-weight: 800; color: #fff; }
+    .insp-desc { margin: 0 0 10px; font-size: 12px; color: #cbd5e1; line-height: 1.5; }
+    .insp-specs {
+      background: rgba(2, 6, 23, 0.55); border: 1px solid rgba(148,163,184,0.18);
+      border-radius: 8px; padding: 8px 10px; font-size: 11.5px; font-family: ui-monospace, Consolas, monospace;
+      color: #e2e8f0;
+    }
+    .insp-specs div + div { margin-top: 4px; }
+    .insp-hint { margin-top: 8px; font-size: 11px; color: #94a3b8; }
+
+    .hud-bottom {
+      position: fixed; bottom: 14px; left: 14px; right: 14px; z-index: 10;
+      display: flex; flex-wrap: wrap; justify-content: space-between; align-items: flex-end; gap: 10px;
+      pointer-events: none;
+    }
+    .slider-row { display: flex; flex-wrap: wrap; align-items: center; gap: 14px; font-size: 12px; color: #cbd5e1; }
+    .slider-row label { display: flex; align-items: center; gap: 7px; cursor: pointer; user-select: none; }
+    input[type="range"] { accent-color: #38bdf8; width: 125px; }
+    select.theme-sel {
+      background: rgba(30,41,59,0.95); color: #f8fafc; border: 1px solid rgba(148,163,184,0.3);
+      border-radius: 6px; padding: 4px 8px; font-size: 12px; cursor: pointer;
+    }
+  </style>
+  <script type="importmap">
+  {
+    "imports": {
+      "three": "https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.js",
+      "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.170.0/examples/jsm/"
+    }
+  }
+  </script>
+</head>
+<body>
+  <canvas id="viewport"></canvas>
+
+  <div class="hud-top">
+    <div class="panel brand">
+      <h1>HUSTROY HRC 2026 — Mô hình 3D Studio (PBR + HDRI)</h1>
+      <p>Kéo chuột xoay 360° · Bấm trực tiếp vào bất kỳ linh kiện nào trên xe để xem thông số &amp; chân GPIO</p>
+      <div class="chips">
+        <span class="chip">Xe: 155 × 116 mm</span>
+        <span class="chip">PCB: 92 × 72 mm</span>
+        <span class="chip">Gầm IR: 9 mm (&gt; gờ 6 mm)</span>
+        <span class="chip">Siêu âm: H = 28 mm</span>
+      </div>
+    </div>
+
+    <div class="panel controls">
+      <button class="btn active" data-cam="iso">3D Studio</button>
+      <button class="btn" data-cam="front">Mặt trước</button>
+      <button class="btn" data-cam="top">Mặt trên (PCB)</button>
+      <button class="btn" data-cam="side">Mặt hông (Gờ 6mm)</button>
+      <button class="btn" id="btn-spin">Tự xoay</button>
+      <a class="btn" href="./mo-hinh-xe-pcb.html" style="text-decoration:none;display:inline-flex;align-items:center">Poster 2D</a>
+      <button class="btn green" id="btn-shot">Chụp PNG HD</button>
+    </div>
+  </div>
+
+  <!-- Interactive Raycast Inspector -->
+  <div class="panel inspector" id="inspector">
+    <div class="insp-head">
+      <span style="font-size:11px;font-weight:700;color:#94a3b8;text-transform:uppercase;letter-spacing:.05em">Chi tiết linh kiện</span>
+      <span class="insp-badge" id="insp-owner">Nguồn điện</span>
+    </div>
+    <h2 class="insp-title" id="insp-title">Bo mạch PCB 2 lớp (92 × 72 mm)</h2>
+    <p class="insp-desc" id="insp-desc"></p>
+    <div class="insp-specs" id="insp-specs"></div>
+    <div class="insp-hint">💡 Click trực tiếp lên các bộ phận trên xe 3D để đổi mục xem.</div>
+  </div>
+
+  <div class="hud-bottom">
+    <div class="panel slider-row">
+      <label>
+        <strong>Tách tầng PCB (Exploded):</strong>
+        <input id="explode" type="range" min="0" max="1" step="0.01" value="0" />
+      </label>
+      <label><input id="chk-bump" type="checkbox" checked /> Gờ 6 mm &amp; Trụ Ø20×50</label>
+      <label><input id="chk-bloom" type="checkbox" checked /> Phát sáng LED (Bloom)</label>
+      <label>
+        Nền:
+        <select id="theme-sel" class="theme-sel">
+          <option value="dark">Studio Tối</option>
+          <option value="cream">Giấy Kem (Isometric)</option>
+          <option value="white">Trắng tinh (Slide)</option>
+        </select>
+      </label>
+    </div>
+  </div>
+
+  <script type="module">
+    import * as THREE from 'three';
+    import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+    import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
+    import { EffectComposer } from 'three/addons/postprocessing/EffectComposer.js';
+    import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
+    import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js';
+    import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
+
+    const PART_INFO = {
+      pcb: {
+        owner: "Team Nguồn & Điện",
+        title: "Bo mạch PCB 2 lớp (92 × 72 mm)",
+        desc: "Thay thế hoàn toàn breadboard và dây jumper. Gắn trên 4 trụ đồng M3 cao 18 mm, có đường mạch đồng rõ ràng, phủ mass GND 2 mặt, tụ lọc VM chống BROWNOUT và công tắc cứng.",
+        specs: [
+          "Kích thước: 92 × 72 × 1.6 mm (EasyEDA)",
+          "4 lỗ vít M3 (Ø3.2 mm) cách mép 4 mm",
+          "Tụ lọc: 2× 220–470 µF (16V) + 100 nF",
+          "Trở STBY 10 kΩ + Cầu chia áp ECHO 1k/2k"
+        ]
+      },
+      esp32: {
+        owner: "Nguồn + Code",
+        title: "ESP32-WROOM-32 (30 chân)",
+        desc: "Cắm trên 2 thanh header cái 1×15 chân để thay nóng trong Pit Stop. Cổng USB-C quay về phía đuôi xe (-X) cho dễ cắm cáp; nút BOOT (GPIO0) lộ rõ phía trên.",
+        specs: [
+          "USB-C hướng ra đuôi xe (-X)",
+          "BOOT: GPIO0 · LED trạng thái: GPIO2",
+          "Wi-Fi Web Test: esp32dev-wifi (192.168.4.1)"
+        ]
+      },
+      tb6612: {
+        owner: "Team Nguồn & Điện",
+        title: "Driver cầu H TB6612FNG",
+        desc: "Đặt thẳng phía trên trục 2 motor N20 giúp dây AO1/AO2, BO1/BO2 ngắn nhất. Cần kiểm tra lại kênh B trước khi đặt PCB để mở chiều lùi cho bánh trái.",
+        specs: [
+          "Kênh A (Phải): PWMA=25, AIN1=22, AIN2=27",
+          "Kênh B (Trái): PWMB=19, BIN1=21, BIN2=4",
+          "STBY = GPIO23 (kéo xuống 10 kΩ → GND)"
+        ]
+      },
+      sensors: {
+        owner: "Thắng + Phú",
+        title: "Cụm 5 mắt TCRT5000 (DIGITAL_DO)",
+        desc: "5 mắt xanh dương xếp sát nhau ở mũi xe, nâng khoảng sáng gầm lên 9 mm để vượt gọn 3 gờ giảm tốc cao 6 mm mà không chạm gầm. Chỉnh lại biến trở từng mắt trên bạt PVC.",
+        specs: [
+          "Thứ tự trái → phải (S1..S5): 36, 35, 34, 32, 33",
+          "Gầm cảm biến: 9 mm (hở 3 mm trên gờ 6 mm)",
+          "Phú: Đảo màu (11011→đảo bit) + Đứt line 70 mm"
+        ]
+      },
+      ultrasonic: {
+        owner: "Thắng + Nam",
+        title: "Cảm biến siêu âm HC-SR04P",
+        desc: "Lắp trên giá chữ L phía trên cụm TCRT5000, tâm 2 đầu thu phát cao 28 mm nhìn ngang song song mặt sân để bắt chuẩn trụ Ø20×50 mm không bị phản xạ từ gờ 6 mm.",
+        specs: [
+          "GPIO đề xuất: TRIG=18, ECHO=26 (hoặc 39/VN)",
+          "Cầu chia áp 1 kΩ + 2 kΩ nếu ECHO = 5V",
+          "Nam: Đọc bằng attachInterrupt(), né < 2 s"
+        ]
+      },
+      drive: {
+        owner: "Thắng (Cơ khí)",
+        title: "Khung mica + 2 Motor N20 + Pin",
+        desc: "Khung mica trong suốt 150×90 mm, 2 bánh cao su bản rộng Ø34 mm (khoảng cách 2 bánh 88 mm), bánh bi cầu sau và khay pin đặt sát trục bánh để giảm mô-men quán tính.",
+        specs: [
+          "Tổng kích thước xe: 155 × 116 mm (≤ 250×250)",
+          "Bánh chủ động Ø34 mm, wheelTrack = 88 mm",
+          "Test thực tế leo 3 gờ 100×18×6 mm cách 100 mm"
+        ]
+      },
+      obstacles: {
+        owner: "Thể lệ HRC 2026",
+        title: "Gờ giảm tốc 6 mm & Trụ Ø20×50 mm",
+        desc: "Mô phỏng đúng tỷ lệ thật 1:1 theo Workshop HRC 2026 trên vạch line 18 mm. Giúp cả team kiểm tra góc quét siêu âm và khoảng sáng gầm ngay trên 3D.",
+        specs: [
+          "Gờ giảm tốc: 100 × 18 × 6 mm (3 gờ cách 100 mm)",
+          "Vật cản: Trụ Ø20×50 mm hoặc hộp 20×20×50 mm",
+          "Mất line ≥ 3 s = DNF · Vật nhỏ cách line 300 mm"
+        ]
+      }
+    };
+
+    function setInspector(id) {
+      const info = PART_INFO[id] || PART_INFO.pcb;
+      document.getElementById('insp-owner').textContent = info.owner;
+      document.getElementById('insp-title').textContent = info.title;
+      document.getElementById('insp-desc').textContent = info.desc;
+      document.getElementById('insp-specs').innerHTML = info.specs.map(s => `<div>• ${s}</div>`).join('');
+    }
+    setInspector('pcb');
+
+    // =========================================================================
+    // RENDERER + STUDIO HDRI (RoomEnvironment) + COMPOSER BLOOM
+    // =========================================================================
+    const canvas = document.getElementById('viewport');
+    const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, preserveDrawingBuffer: true });
+    renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+    renderer.setSize(window.innerWidth, window.innerHeight);
+    renderer.shadowMap.enabled = true;
+    renderer.shadowMap.type = THREE.PCFShadowMap; // modern soft shadow
+    renderer.toneMapping = THREE.ACESFilmicToneMapping;
+    renderer.toneMappingExposure = 1.05;
+
+    const scene = new THREE.Scene();
+    scene.background = new THREE.Color(0x0b1120);
+    scene.fog = new THREE.Fog(0x0b1120, 480, 1050);
+
+    // Real Studio IBL Reflections via RoomEnvironment
+    const pmrem = new THREE.PMREMGenerator(renderer);
+    scene.environment = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
+    scene.environmentIntensity = 0.85;
+
+    const camera = new THREE.PerspectiveCamera(36, window.innerWidth / window.innerHeight, 1, 2000);
+    camera.position.set(162, 128, 168);
+
+    const controls = new OrbitControls(camera, renderer.domElement);
+    controls.enableDamping = true;
+    controls.dampingFactor = 0.06;
+    controls.target.set(18, 22, 0);
+    controls.maxPolarAngle = Math.PI / 2 - 0.02;
+    controls.minDistance = 75;
+    controls.maxDistance = 480;
+
+    // Post-processing subtle Bloom for LEDs
+    const composer = new EffectComposer(renderer);
+    composer.addPass(new RenderPass(scene, camera));
+    const bloomPass = new UnrealBloomPass(new THREE.Vector2(window.innerWidth, window.innerHeight), 0.28, 0.35, 0.92);
+    composer.addPass(bloomPass);
+    composer.addPass(new OutputPass());
+
+    // Studio Key + Rim Lights
+    const keyLight = new THREE.DirectionalLight(0xfffaf0, 2.2);
+    keyLight.position.set(140, 240, 130);
+    keyLight.castShadow = true;
+    keyLight.shadow.mapSize.set(2048, 2048);
+    keyLight.shadow.camera.near = 40;
+    keyLight.shadow.camera.far = 650;
+    keyLight.shadow.camera.left = -190; keyLight.shadow.camera.right = 190;
+    keyLight.shadow.camera.top = 190; keyLight.shadow.camera.bottom = -190;
+    keyLight.shadow.bias = -0.0004;
+    keyLight.shadow.radius = 2.5;
+    scene.add(keyLight);
+
+    const fillLight = new THREE.DirectionalLight(0xbae6fd, 0.65);
+    fillLight.position.set(-160, 110, -140);
+    scene.add(fillLight);
+
+    // =========================================================================
+    // PROCEDURAL HIGH-RES CANVAS TEXTURES (SRGBColorSpace + Max Anisotropy)
+    // =========================================================================
+    const maxAniso = renderer.capabilities.getMaxAnisotropy();
+
+    function makeCanvasTex(w, h, drawFn) {
+      const c = document.createElement('canvas');
+      c.width = w; c.height = h;
+      drawFn(c.getContext('2d'), w, h);
+      const tex = new THREE.CanvasTexture(c);
+      tex.colorSpace = THREE.SRGBColorSpace;
+      tex.anisotropy = maxAniso;
+      return tex;
+    }
+
+    // 1. Custom PCB 92x72mm Silkscreen + Copper Traces Texture
+    const pcbTopTex = makeCanvasTex(1024, 800, (g, w, h) => {
+      g.fillStyle = '#135e32';
+      g.fillRect(0, 0, w, h);
+      // Subtle FR4 fiberglass weave
+      g.strokeStyle = 'rgba(255,255,255,0.035)';
+      g.lineWidth = 2;
+      for (let x = 0; x < w; x += 14) { g.beginPath(); g.moveTo(x,0); g.lineTo(x,h); g.stroke(); }
+      for (let y = 0; y < h; y += 14) { g.beginPath(); g.moveTo(0,y); g.lineTo(w,y); g.stroke(); }
+
+      // Copper traces under soldermask (lighter green)
+      g.strokeStyle = '#22a055';
+      g.lineWidth = 7;
+      g.lineCap = 'round'; g.lineJoin = 'round';
+      for (let i = 0; i < 6; i++) {
+        g.beginPath();
+        g.moveTo(460, 180 + i * 38);
+        g.lineTo(590, 180 + i * 38);
+        g.lineTo(640, 210 + i * 34);
+        g.stroke();
+      }
+      // Power tracks (wider)
+      g.strokeStyle = '#2dc66d';
+      g.lineWidth = 14;
+      g.beginPath(); g.moveTo(220, 650); g.lineTo(780, 650); g.lineTo(840, 560); g.stroke();
+      g.beginPath(); g.moveTo(680, 260); g.lineTo(900, 260); g.lineTo(900, 520); g.stroke();
+
+      // Gold vias & pads
+      g.fillStyle = '#eab308';
+      const vias = [[520,180],[520,256],[520,332],[760,650],[840,560],[890,340],[890,420],[420,580]];
+      for (const [vx, vy] of vias) {
+        g.beginPath(); g.arc(vx, vy, 8, 0, Math.PI*2); g.fill();
+        g.fillStyle = '#0f172a'; g.beginPath(); g.arc(vx, vy, 3.5, 0, Math.PI*2); g.fill();
+        g.fillStyle = '#eab308';
+      }
+
+      // White Silkscreen border & labels
+      g.strokeStyle = 'rgba(255,255,255,0.88)';
+      g.lineWidth = 4;
+      g.strokeRect(20, 20, w - 40, h - 40);
+
+      g.fillStyle = '#ffffff';
+      g.font = 'bold 28px Consolas, monospace';
+      g.fillText('HUSTROY HRC 2026 · PCB REV 2.0', 60, 74);
+      g.font = 'bold 20px Consolas, monospace';
+      g.fillText('ESP32-30P', 120, 165);
+      g.fillText('TB6612FNG', 655, 165);
+      g.fillText('STBY 10K', 610, 480);
+      g.fillText('ECHO 1K/2K', 755, 480);
+      g.fillText('VM SW', 240, 735);
+      g.fillText('C1 470uF   C2 220uF', 440, 735);
+      g.fillText('S1..S5 DO →', 830, 735);
+    });
+
+    // 2. ESP-WROOM-32 Brushed Metallic Shield Texture
+    const espShieldTex = makeCanvasTex(512, 512, (g, w, h) => {
+      const grad = g.createLinearGradient(0, 0, w, h);
+      grad.addColorStop(0, '#e2e8f0'); grad.addColorStop(0.5, '#cbd5e1'); grad.addColorStop(1, '#94a3b8');
+      g.fillStyle = grad; g.fillRect(0, 0, w, h);
+      g.strokeStyle = 'rgba(30,41,59,0.25)'; g.lineWidth = 8; g.strokeRect(18, 18, w-36, h-36);
+      g.fillStyle = '#334155';
+      g.font = 'bold 46px Consolas, monospace';
+      g.fillText('ESP-WROOM-32', 88, 220);
+      g.font = 'bold 28px Consolas, monospace';
+      g.fillText('Wi-Fi + BT · 240MHz', 95, 275);
+      g.font = '24px Consolas, monospace';
+      g.fillText('HUSTROY FW c12', 140, 330);
+    });
+
+    // 3. Red TB6612FNG Silkscreen Texture
+    const tbTex = makeCanvasTex(512, 512, (g, w, h) => {
+      g.fillStyle = '#c81e1e'; g.fillRect(0, 0, w, h);
+      g.fillStyle = '#ffffff'; g.font = 'bold 34px Consolas, monospace';
+      g.fillText('TB6612FNG', 165, 86);
+      g.font = 'bold 24px Consolas, monospace';
+      g.fillText('VM  VCC GND AO1 AO2', 30, 468);
+      g.fillText('PWMA AIN1 AIN2 STBY', 30, 48);
+    });
+
+    // 4. White PVC Track Mat Texture with 18mm Black Line & Ruler Marks
+    const floorTex = makeCanvasTex(1024, 1024, (g, w, h) => {
+      g.fillStyle = '#f8fafc'; g.fillRect(0, 0, w, h);
+      // Subtle grid
+      g.strokeStyle = '#e2e8f0'; g.lineWidth = 2;
+      for (let i = 0; i < w; i += 64) {
+        g.beginPath(); g.moveTo(i,0); g.lineTo(i,h); g.stroke();
+        g.beginPath(); g.moveTo(0,i); g.lineTo(w,i); g.stroke();
+      }
+      // 18mm black line across center (mat width 360mm => 18/360 = 5% of height = 51px)
+      g.fillStyle = '#14171c';
+      g.fillRect(0, h/2 - 26, w, 52);
+    });
+
+    // =========================================================================
+    // PBR MATERIALS
+    // =========================================================================
+    const mat = {
+      floor: new THREE.MeshStandardMaterial({ map: floorTex, roughness: 0.78, metalness: 0.02 }),
+      acrylic: new THREE.MeshPhysicalMaterial({
+        color: 0xe0f2fe, roughness: 0.08, metalness: 0.02,
+        transparent: true, opacity: 0.42, clearcoat: 1.0, clearcoatRoughness: 0.06, ior: 1.49
+      }),
+      rubber: new THREE.MeshStandardMaterial({ color: 0x1a202c, roughness: 0.9, metalness: 0.04 }),
+      rim: new THREE.MeshStandardMaterial({ color: 0x94a3b8, roughness: 0.3, metalness: 0.85 }),
+      steel: new THREE.MeshStandardMaterial({ color: 0xe2e8f0, roughness: 0.22, metalness: 0.92 }),
+      espShield: new THREE.MeshStandardMaterial({ map: espShieldTex, roughness: 0.28, metalness: 0.88 }),
+      brass: new THREE.MeshStandardMaterial({ color: 0xdca520, roughness: 0.24, metalness: 0.9 }),
+      gold: new THREE.MeshStandardMaterial({ color: 0xfacc15, roughness: 0.2, metalness: 0.95 }),
+      pcbTop: new THREE.MeshStandardMaterial({ map: pcbTopTex, roughness: 0.38, metalness: 0.14 }),
+      pcbEdge: new THREE.MeshStandardMaterial({ color: 0x0f4d28, roughness: 0.55, metalness: 0.1 }),
+      espBlack: new THREE.MeshStandardMaterial({ color: 0x111827, roughness: 0.48, metalness: 0.16 }),
+      tbTop: new THREE.MeshStandardMaterial({ map: tbTex, roughness: 0.38, metalness: 0.14 }),
+      redBoard: new THREE.MeshStandardMaterial({ color: 0xb91c1c, roughness: 0.45, metalness: 0.12 }),
+      blueBoard: new THREE.MeshStandardMaterial({ color: 0x1d4ed8, roughness: 0.38, metalness: 0.14 }),
+      cyanBoard: new THREE.MeshStandardMaterial({ color: 0x0284c7, roughness: 0.36, metalness: 0.16 }),
+      trimpot: new THREE.MeshStandardMaterial({ color: 0x38bdf8, roughness: 0.42, metalness: 0.06 }),
+      ledGreenOn: new THREE.MeshStandardMaterial({ color: 0x4ade80, emissive: 0x22c55e, emissiveIntensity: 3.2, roughness: 0.15 }),
+      ledBlueOn: new THREE.MeshStandardMaterial({ color: 0x60a5fa, emissive: 0x3b82f6, emissiveIntensity: 3.4, roughness: 0.15 }),
+      ledOff: new THREE.MeshStandardMaterial({ color: 0x14532d, roughness: 0.4 }),
+      darkPlastic: new THREE.MeshStandardMaterial({ color: 0x22252b, roughness: 0.58, metalness: 0.08 }),
+      meshDark: new THREE.MeshStandardMaterial({ color: 0x283244, roughness: 0.5, metalness: 0.65 }),
+      bumpYellow: new THREE.MeshStandardMaterial({ color: 0xf59e0b, roughness: 0.46, metalness: 0.06 }),
+      obstacleYellow: new THREE.MeshStandardMaterial({ color: 0xfacc15, roughness: 0.35, metalness: 0.06 }),
+      termBlue: new THREE.MeshStandardMaterial({ color: 0x2563eb, roughness: 0.42, metalness: 0.1 }),
+      switchRed: new THREE.MeshStandardMaterial({ color: 0xef4444, roughness: 0.38, metalness: 0.1 }),
+    };
+
+    const pickables = [];
+    function addPart(parent, geo, material, partId, x=0, y=0, z=0, rx=0, ry=0, rz=0, cast=true) {
+      const m = new THREE.Mesh(geo, material);
+      m.position.set(x, y, z);
+      m.rotation.set(rx, ry, rz);
+      m.castShadow = cast;
+      m.receiveShadow = true;
+      if (partId) {
+        m.userData.partId = partId;
+        pickables.push(m);
+      }
+      parent.add(m);
+      return m;
+    }
+
+    // 1. Floor Mat (PVC)
+    const floor = new THREE.Mesh(new THREE.BoxGeometry(580, 2, 360), mat.floor);
+    floor.position.set(45, -1, 0);
+    floor.receiveShadow = true;
+    scene.add(floor);
+
+    // 2. Obstacles Group (6mm speed bump + Ø20x50mm cylinder + animated sonar rings)
+    const obsGroup = new THREE.Group();
+    scene.add(obsGroup);
+    addPart(obsGroup, new THREE.BoxGeometry(18, 6, 100), mat.bumpYellow, 'obstacles', 110, 3, 0);
+    addPart(obsGroup, new THREE.CylinderGeometry(10, 10, 50, 36), mat.obstacleYellow, 'obstacles', 180, 25, 0);
+
+    const sonarRings = [];
+    for (let k = 0; k < 3; k++) {
+      const ring = new THREE.Mesh(
+        new THREE.RingGeometry(4, 5.4, 32),
+        new THREE.MeshBasicMaterial({ color: 0x38bdf8, transparent: true, opacity: 0.6, side: THREE.DoubleSide })
+      );
+      ring.rotation.y = Math.PI / 2;
+      ring.position.set(74, 28, 0);
+      ring.userData.phase = k / 3;
+      obsGroup.add(ring);
+      sonarRings.push(ring);
+    }
+
+    // 3. Base Chassis Group (Acrylic + N20 Motors + Wheels + Caster + Battery)
+    const baseGroup = new THREE.Group();
+    scene.add(baseGroup);
+
+    // Transparent Acrylic Chassis
+    addPart(baseGroup, new THREE.BoxGeometry(148, 3, 86), mat.acrylic, 'drive', -6, 16.5, 0);
+
+    // 2x N20 Wheels Ø34mm + Metal Gearboxes
+    for (const side of [-1, 1]) {
+      const wGroup = new THREE.Group();
+      wGroup.position.set(-15, 17, side * 49);
+      addPart(wGroup, new THREE.CylinderGeometry(17, 17, 14, 40), mat.rubber, 'drive', 0, 0, 0, Math.PI/2);
+      addPart(wGroup, new THREE.CylinderGeometry(10, 10, 14.8, 28), mat.rim, 'drive', 0, 0, 0, Math.PI/2);
+      addPart(wGroup, new THREE.CylinderGeometry(2.6, 2.6, 15.8, 16), mat.brass, 'drive', 0, 0, 0, Math.PI/2);
+      for (let k = 0; k < 16; k++) {
+        const a = (k / 16) * Math.PI * 2;
+        addPart(wGroup, new THREE.BoxGeometry(2.2, 1.3, 13.6), mat.rubber, 'drive', Math.cos(a)*17, Math.sin(a)*17, 0, 0, 0, a + Math.PI/2);
+      }
+      baseGroup.add(wGroup);
+
+      // N20 Motor + Brass Gearbox
+      addPart(baseGroup, new THREE.BoxGeometry(12, 10, 22), mat.steel, 'drive', -15, 12, side * 24);
+      addPart(baseGroup, new THREE.BoxGeometry(12, 10, 9), mat.brass, 'drive', -15, 12, side * 37);
+      addPart(baseGroup, new THREE.CylinderGeometry(1.5, 1.5, 8, 12), mat.steel, 'drive', -15, 12, side * 43, Math.PI/2);
+    }
+
+    // Rear Steel Ball Caster
+    addPart(baseGroup, new THREE.CylinderGeometry(7, 7, 9, 24), mat.rim, 'drive', -68, 10.5, 0);
+    addPart(baseGroup, new THREE.SphereGeometry(5.5, 24, 24), mat.steel, 'drive', -68, 5.5, 0);
+
+    // Battery pack low near drive axle
+    addPart(baseGroup, new THREE.BoxGeometry(52, 12, 58), mat.darkPlastic, 'drive', -42, 24, 0);
+    addPart(baseGroup, new THREE.CylinderGeometry(5.6, 5.6, 48, 24), mat.cyanBoard, 'drive', -42, 24.8, -12, 0, 0, Math.PI/2);
+    addPart(baseGroup, new THREE.CylinderGeometry(5.6, 5.6, 48, 24), mat.cyanBoard, 'drive', -42, 24.8, 12, 0, 0, Math.PI/2);
+
+    // 4 Hex Brass M3 Standoffs
+    for (const sx of [-48, 32]) {
+      for (const sz of [-31, 31]) {
+        addPart(baseGroup, new THREE.CylinderGeometry(2.8, 2.8, 17, 6), mat.brass, 'pcb', sx, 26.5, sz);
+      }
+    }
+
+    // 5x Blue TCRT5000 DO Sensor Bar (gầm 9mm > gờ 6mm)
+    addPart(baseGroup, new THREE.BoxGeometry(6, 3, 76), mat.acrylic, 'sensors', 46, 16.5, 0);
+    for (let i = 0; i < 5; i++) {
+      const sz = (i - 2) * 14.8;
+      addPart(baseGroup, new THREE.BoxGeometry(31, 1.6, 13.6), mat.blueBoard, 'sensors', 56, 13.2, sz);
+      addPart(baseGroup, new THREE.BoxGeometry(10, 4.2, 6), mat.darkPlastic, 'sensors', 66, 11.1, sz);
+      addPart(baseGroup, new THREE.BoxGeometry(6.8, 4.5, 6.8), mat.trimpot, 'sensors', 54, 16.2, sz);
+      addPart(baseGroup, new THREE.CylinderGeometry(1.8, 1.8, 0.8, 14), mat.steel, 'sensors', 54, 18.6, sz);
+      addPart(baseGroup, new THREE.BoxGeometry(2.2, 1.4, 2.2), i === 2 ? mat.ledOff : mat.ledGreenOn, 'sensors', 45, 14.6, sz);
+      addPart(baseGroup, new THREE.BoxGeometry(4, 3.2, 7.5), mat.darkPlastic, 'sensors', 42, 15.2, sz);
+    }
+
+    // Ultrasonic HC-SR04P (H=28mm)
+    addPart(baseGroup, new THREE.BoxGeometry(3, 18, 22), mat.rim, 'ultrasonic', 56, 24, 0);
+    addPart(baseGroup, new THREE.BoxGeometry(2.2, 20, 45), mat.cyanBoard, 'ultrasonic', 59, 28, 0);
+    for (const sz of [-13, 13]) {
+      addPart(baseGroup, new THREE.CylinderGeometry(8, 8, 12, 32), mat.steel, 'ultrasonic', 65, 28, sz, 0, 0, Math.PI/2);
+      addPart(baseGroup, new THREE.CylinderGeometry(6.2, 6.2, 12.6, 24), mat.meshDark, 'ultrasonic', 65.2, 28, sz, 0, 0, Math.PI/2);
+    }
+
+    // 4. Custom 2-Layer PCB Layer (Explodable!)
+    const pcbGroup = new THREE.Group();
+    scene.add(pcbGroup);
+
+    // Multi-material PCB (silkscreen texture on top face index 2)
+    const pcbMats = [mat.pcbEdge, mat.pcbEdge, mat.pcbTop, mat.pcbEdge, mat.pcbEdge, mat.pcbEdge];
+    addPart(pcbGroup, new THREE.BoxGeometry(92, 1.8, 72), pcbMats, 'pcb', -8, 36, 0);
+
+    // Gold M3 corner pads & screws
+    for (const sx of [-48, 32]) {
+      for (const sz of [-31, 31]) {
+        addPart(pcbGroup, new THREE.CylinderGeometry(3.6, 3.6, 2.1, 20), mat.gold, 'pcb', sx, 36, sz);
+        addPart(pcbGroup, new THREE.CylinderGeometry(2.2, 2.2, 2.8, 16), mat.steel, 'pcb', sx, 37.6, sz);
+      }
+    }
+
+    // ESP32-WROOM-32 on female headers
+    addPart(pcbGroup, new THREE.BoxGeometry(46, 5, 2.6), mat.darkPlastic, 'esp32', -22, 39.5, -20);
+    addPart(pcbGroup, new THREE.BoxGeometry(46, 5, 2.6), mat.darkPlastic, 'esp32', -22, 39.5, 4);
+    addPart(pcbGroup, new THREE.BoxGeometry(51, 1.8, 28), mat.espBlack, 'esp32', -22, 42.8, -8);
+    // Silver ESP-WROOM-32 shield with laser-etched text
+    const shieldMats = [mat.steel, mat.steel, mat.espShield, mat.steel, mat.steel, mat.steel];
+    addPart(pcbGroup, new THREE.BoxGeometry(19, 3.2, 17), shieldMats, 'esp32', -10, 45.2, -8);
+    // USB-C port + BOOT/EN + glowing blue GPIO2 status LED
+    addPart(pcbGroup, new THREE.BoxGeometry(7, 3.4, 9), mat.steel, 'esp32', -46, 45.2, -8);
+    addPart(pcbGroup, new THREE.BoxGeometry(4, 1.8, 3), mat.steel, 'esp32', -40, 44.5, -16);
+    addPart(pcbGroup, new THREE.BoxGeometry(4, 1.8, 3), mat.steel, 'esp32', -40, 44.5, 0);
+    addPart(pcbGroup, new THREE.BoxGeometry(2.2, 1.4, 2.2), mat.ledBlueOn, 'esp32', -34, 44.2, -13);
+
+    // Red TB6612FNG Driver with silkscreen texture
+    const tbMats = [mat.redBoard, mat.redBoard, mat.tbTop, mat.redBoard, mat.redBoard, mat.redBoard];
+    addPart(pcbGroup, new THREE.BoxGeometry(22, 1.8, 22), tbMats, 'tb6612', 17, 40.5, -12);
+    addPart(pcbGroup, new THREE.BoxGeometry(7.5, 1.6, 7.5), mat.espBlack, 'tb6612', 17, 42.1, -12);
+    addPart(pcbGroup, new THREE.BoxGeometry(2.4, 4, 20), mat.darkPlastic, 'tb6612', 8, 38.5, -12);
+    addPart(pcbGroup, new THREE.BoxGeometry(2.4, 4, 20), mat.darkPlastic, 'tb6612', 26, 38.5, -12);
+
+    // 2x Electrolytic Filter Capacitors
+    for (const cx of [-2, 12]) {
+      addPart(pcbGroup, new THREE.CylinderGeometry(4.6, 4.6, 11.5, 28), mat.espBlack, 'pcb', cx, 42.6, 21);
+      addPart(pcbGroup, new THREE.CylinderGeometry(4.3, 4.3, 0.5, 28), mat.steel, 'pcb', cx, 48.5, 21);
+    }
+
+    // Red VM Slide Switch + Blue Screw Terminal
+    addPart(pcbGroup, new THREE.BoxGeometry(13, 5.5, 7), mat.switchRed, 'pcb', -24, 39.8, 23);
+    addPart(pcbGroup, new THREE.BoxGeometry(4, 3.5, 3), mat.espBlack, 'pcb', -24, 44, 23);
+    addPart(pcbGroup, new THREE.BoxGeometry(10, 8.5, 16), mat.termBlue, 'pcb', 29, 41.2, 18);
+
+    // 3D Curved Color-Coded Ribbon Cables
+    const wireColors = [0xef4444, 0xf59e0b, 0x22c55e, 0x3b82f6, 0xa855f7];
+    wireColors.forEach((col, i) => {
+      const z0 = (i - 2) * 5, z1 = (i - 2) * 14.8;
+      const curve = new THREE.CatmullRomCurve3([
+        new THREE.Vector3(37, 36.5, z0),
+        new THREE.Vector3(44, 28, (z0 + z1) * 0.5),
+        new THREE.Vector3(43, 15.5, z1),
+      ]);
+      const tube = new THREE.Mesh(
+        new THREE.TubeGeometry(curve, 20, 0.85, 10, false),
+        new THREE.MeshStandardMaterial({ color: col, roughness: 0.45 })
+      );
+      tube.castShadow = true;
+      baseGroup.add(tube);
+    });
+
+    // =========================================================================
+    // RAYCASTING CLICK-TO-INSPECT
+    // =========================================================================
+    const raycaster = new THREE.Raycaster();
+    const pointer = new THREE.Vector2();
+    let downPos = { x: 0, y: 0 };
+
+    renderer.domElement.addEventListener('pointerdown', (e) => {
+      downPos = { x: e.clientX, y: e.clientY };
+    });
+    renderer.domElement.addEventListener('pointerup', (e) => {
+      if (Math.hypot(e.clientX - downPos.x, e.clientY - downPos.y) > 5) return; // ignore drags
+      const rect = renderer.domElement.getBoundingClientRect();
+      pointer.set(
+        ((e.clientX - rect.left) / rect.width) * 2 - 1,
+        -((e.clientY - rect.top) / rect.height) * 2 + 1
+      );
+      raycaster.setFromCamera(pointer, camera);
+      const hits = raycaster.intersectObjects(pickables, false);
+      if (hits.length > 0 && hits[0].object.userData.partId) {
+        setInspector(hits[0].object.userData.partId);
+      }
+    });
+
+    // =========================================================================
+    // UI CONTROLS
+    // =========================================================================
+    const CAM_VIEWS = {
+      iso:   { pos: [162, 128, 168], target: [18, 22, 0] },
+      front: { pos: [235, 52, 0],    target: [20, 22, 0] },
+      top:   { pos: [0, 240, 0.1],   target: [5, 20, 0] },
+      side:  { pos: [28, 38, 228],   target: [38, 20, 0] },
+    };
+    let targetCamPos = null, targetLookAt = null;
+
+    document.querySelectorAll('[data-cam]').forEach(btn => {
+      btn.addEventListener('click', () => {
+        const v = CAM_VIEWS[btn.dataset.cam];
+        targetCamPos = new THREE.Vector3(...v.pos);
+        targetLookAt = new THREE.Vector3(...v.target);
+        document.querySelectorAll('[data-cam]').forEach(b => b.classList.toggle('active', b === btn));
+      });
+    });
+
+    document.getElementById('btn-spin').addEventListener('click', (e) => {
+      controls.autoRotate = !controls.autoRotate;
+      controls.autoRotateSpeed = 1.8;
+      e.target.classList.toggle('active', controls.autoRotate);
+    });
+
+    document.getElementById('explode').addEventListener('input', (e) => {
+      pcbGroup.position.y = parseFloat(e.target.value) * 44;
+    });
+
+    document.getElementById('chk-bump').addEventListener('change', (e) => {
+      obsGroup.visible = e.target.checked;
+    });
+
+    let useBloom = true;
+    document.getElementById('chk-bloom').addEventListener('change', (e) => {
+      useBloom = e.target.checked;
+    });
+
+    const THEMES = { dark: 0x0b1120, cream: 0xf7f1e3, white: 0xf8fafc };
+    document.getElementById('theme-sel').addEventListener('change', (e) => {
+      const col = THEMES[e.target.value];
+      scene.background.setHex(col);
+      scene.fog.color.setHex(col);
+    });
+
+    document.getElementById('btn-shot').addEventListener('click', () => {
+      if (useBloom) composer.render(); else renderer.render(scene, camera);
+      const a = document.createElement('a');
+      a.download = 'HUSTROY-HRC2026-3D-Studio.png';
+      a.href = canvas.toDataURL('image/png');
+      a.click();
+    });
+
+    window.addEventListener('resize', () => {
+      camera.aspect = window.innerWidth / window.innerHeight;
+      camera.updateProjectionMatrix();
+      renderer.setSize(window.innerWidth, window.innerHeight);
+      composer.setSize(window.innerWidth, window.innerHeight);
+    });
+
+    // Animation loop (frame-rate independent)
+    const clock = new THREE.Clock();
+    renderer.setAnimationLoop(() => {
+      const dt = Math.min(clock.getDelta(), 0.05);
+      const t = clock.elapsedTime;
+
+      // Animate ultrasonic wave rings
+      for (const ring of sonarRings) {
+        const p = (t * 0.65 + ring.userData.phase) % 1;
+        ring.position.x = 74 + p * 92;
+        const s = 0.65 + p * 1.45;
+        ring.scale.set(s, s, 1);
+        ring.material.opacity = (1 - p) * 0.65;
+      }
+
+      if (targetCamPos && targetLookAt) {
+        camera.position.lerp(targetCamPos, 0.1);
+        controls.target.lerp(targetLookAt, 0.1);
+        if (camera.position.distanceTo(targetCamPos) < 0.8) {
+          targetCamPos = null; targetLookAt = null;
+        }
+      }
+      controls.update(dt);
+      if (useBloom) composer.render();
+      else renderer.render(scene, camera);
+    });
+  </script>
+</body>
+</html>
