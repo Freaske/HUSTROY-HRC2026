@@ -35,7 +35,7 @@ float steeringLimit(float ceiling, int reverse) {
 }
 float shapeDigitalError(float error) {
     const float magnitude = std::abs(error);
-    return error * (1.0f + 0.45f * std::max(0.0f, magnitude - 1.0f));
+    return error * (1.0f + 0.60f * std::max(0.0f, magnitude - 1.0f));
 }
 }
 
@@ -246,9 +246,9 @@ FollowOutput LineFollower::drive(FollowOutput output, float steering, int revers
 
     if (output.correction < -0.5f) {
         const bool brakeLeft = leftReq <= LINE_LEFT_INNER_PWM ||
-                               (hasDeadBand && turn >= 16.0f && leftReq < settings.sustain[0] * 0.72f);
+                               (hasDeadBand && turn >= 36.0f && leftReq < settings.sustain[0] * 0.72f);
         if (brakeLeft) {
-            if (hasDeadBand && turn >= 16.0f) {
+            if (hasDeadBand && turn >= 36.0f) {
                 rightReq = std::min(ceiling, std::max(rightReq, static_cast<float>(settings.start[2]) + 30.0f + turn * 1.10f));
             }
             output.right = std::clamp(wheelDuty(rightReq, 1, nowUs, settings), -reverseLimit, MAX_SPEED);
@@ -282,9 +282,9 @@ FollowOutput LineFollower::drive(FollowOutput output, float steering, int revers
 
     if (output.correction > 0.5f) {
         const bool cutRight = rightReq <= 0.0f ||
-                              (hasDeadBand && turn >= 16.0f && rightReq < settings.sustain[2] * 0.72f);
+                              (hasDeadBand && turn >= 36.0f && rightReq < settings.sustain[2] * 0.72f);
         if (cutRight) {
-            if (hasDeadBand && turn >= 16.0f) {
+            if (hasDeadBand && turn >= 36.0f) {
                 leftReq = std::min(ceiling, std::max(leftReq, static_cast<float>(settings.sustain[0]) + turn * 0.95f));
             }
             output.left = std::clamp(wheelDuty(leftReq, 0, nowUs, settings), 0, MAX_SPEED);
@@ -568,7 +568,7 @@ FollowOutput LineFollower::control(const LineObservation& line, const TuningPara
             if (!fromCenter) straightUs_ = 0;
             const float highSpeedFrac = unit((base_ - 105.0f) / 40.0f);
             const unsigned centerLimit = static_cast<unsigned>(
-                LINE_DO_CENTER_GAP_BRIDGE_US - highSpeedFrac * (LINE_DO_CENTER_GAP_BRIDGE_US - 25000u));
+                LINE_DO_CENTER_GAP_BRIDGE_US - highSpeedFrac * (LINE_DO_CENTER_GAP_BRIDGE_US - 35000u));
             const unsigned bridgeLimit = fromCenter ? centerLimit : LINE_DO_GAP_BRIDGE_US;
             if (nowUs - gapStartedAt_ < bridgeLimit) {
                 ambiguity_ = false;
@@ -728,11 +728,11 @@ FollowOutput LineFollower::control(const LineObservation& line, const TuningPara
         digitalEdgeDirection_ = pendingBranchDir_;
         digitalEdgeAt_ = nowUs;
         lastOuter_ = true;
-        if (nowUs - pendingBranchAt_ < 180000u) {
+        if (nowUs - pendingBranchAt_ < 150000u) {
             straightUs_ = 0;
             output.state = FollowState::Tracking;
             output.error = 0.0f;
-            const float target = std::min(settings.speed * 0.80f, 100.0f);
+            const float target = std::min(settings.speed * 0.72f, 115.0f);
             base_ = std::clamp(target, std::max(0.0f, base_ - 6000.0f * dt), base_ + 400.0f * dt);
             output.base = base_;
             const float bound = steeringLimit(wheelCeiling(settings), 0);
@@ -799,7 +799,7 @@ FollowOutput LineFollower::control(const LineObservation& line, const TuningPara
     output.state = interrupted_ || settling_ ? FollowState::Recover : FollowState::Tracking;
     if (!derivativeReady_) derivative_ = 0;
     else {
-        const float instantaneous = std::clamp((output.error - lastError_) / dt, -65.0f, 65.0f);
+        const float instantaneous = std::clamp((output.error - lastError_) / dt, -35.0f, 35.0f);
         derivative_ += dt / (LINE_DERIVATIVE_TAU_S + dt) * (instantaneous - derivative_);
     }
     lastError_ = output.error;
@@ -832,7 +832,7 @@ FollowOutput LineFollower::control(const LineObservation& line, const TuningPara
     } else if (instCurve > curveLevel_) {
         curveLevel_ = std::min(1.0f, curveLevel_ + (instCurve - curveLevel_) * std::min(1.0f, dt / 0.025f));
     } else if (magnitude <= 0.25f) {
-        curveLevel_ = std::max(0.0f, curveLevel_ - dt / 0.14f);
+        curveLevel_ = std::max(0.0f, curveLevel_ - dt / 0.32f);
     }
     // At cruising duty the digital array can move from center to an edge in two steps.
     // Anticipate outward motion for braking only, leaving PID on the measured position.
@@ -841,15 +841,15 @@ FollowOutput LineFollower::control(const LineObservation& line, const TuningPara
     const float lookahead = cruiseFraction * std::min(0.5f, outwardRate * LINE_DERIVATIVE_TAU_S);
     const float risk = std::max({unit((magnitude + lookahead) / 1.9f), unit(std::abs(derivative_) / 22.0f) * 0.75f,
                                  unit((0.68f - line.confidence) / 0.50f), line.outer ? 0.65f : 0.0f,
-                                 digital ? curveLevel_ * 0.45f : 0.0f});
+                                 digital ? curveLevel_ * 0.55f : 0.0f});
     if (digital && output.state == FollowState::Tracking && magnitude <= 0.15f &&
         !line.outer && !line.sharpCorner && curveLevel_ < 0.20f) {
         straightUs_ = std::min(straightUs_ + dtUs, 5000000u);
     } else {
         straightUs_ = 0;
     }
-    const bool fastDrift = digital && base_ > 80.0f && magnitude >= 0.95f &&
-                           sign(derivative_) == sign(output.error) && std::abs(derivative_) >= 8.5f;
+    const bool fastDrift = digital && base_ > 80.0f && magnitude >= 1.35f &&
+                           sign(derivative_) == sign(output.error) && std::abs(derivative_) >= 9.0f;
     float target = settings.speed * (1.0f - (digital ? 0.60f : 0.62f) * risk);
     if (digital && straightUs_ >= LINE_STRAIGHT_BOOST_DELAY_US && magnitude <= 0.15f && risk < 0.25f &&
         (settings.speed < 135 || runTimeUs_ >= 900000u)) {
@@ -860,25 +860,29 @@ FollowOutput LineFollower::control(const LineObservation& line, const TuningPara
     }
     if (digital) {
         if (line.sharpCorner) target = std::min(target, std::min(settings.speed * 0.24f, 26.0f));
-        else if (line.outer || magnitude >= 1.4f) target = std::min(target, std::min(settings.speed * 0.38f, 40.0f));
+        else if (line.outer || magnitude >= 1.4f) target = std::min(target, std::min(settings.speed * 0.38f, 36.0f));
         else if (fastDrift) target = std::min(target, std::min(settings.speed * 0.52f, 56.0f));
         else if (magnitude >= 0.9f) {
-            target = std::min(target, std::min(settings.speed * 0.80f, 92.0f));
+            target = std::min(target, std::min(settings.speed * 0.72f, 118.0f));
             if (!interrupted_ && output.error > 0.0f && magnitude <= 1.1f && std::abs(derivative_) < 8.0f) {
-                target = std::max(target, std::min(settings.speed * 0.86f, 125.0f));
+                target = std::max(target, std::min(settings.speed * 0.80f, 132.0f));
             }
         }
     }
     if (output.state == FollowState::Recover) {
-        target = std::min(target, settings.speed * 0.86f);
+        target = std::min(target, std::min(settings.speed * 0.64f, 108.0f));
     }
     if (digital && interrupted_) {
-        // Follow the current observation at a crawl while confirming it. Forward
-        // motor floors still apply, including a neutral tick on a reversing wheel.
-        base_ = std::min(settings.speed * 0.25f, 40.0f);
-        output.base = base_;
-        output.p = std::clamp(settings.kp * output.error, -base_ * 0.35f, base_ * 0.35f);
-        return finishPosition(drive(output, output.p, 0, nowUs, settings));
+        if (magnitude <= 1.2f || sign(output.error) == direction_) {
+            base_ = 0;
+            output.base = 0;
+            motorSigns_ = {};
+            return finishPosition(output);
+        }
+        base_ = 0;
+        output.base = 0;
+        const float steer = std::clamp(settings.kp * output.error, -60.0f, 60.0f);
+        return finishPosition(drive(output, steer, 0, nowUs, settings));
     }
     if (interrupted_) target = 0; // Proportional steering on the first candidate, forward only after confirmation.
     if (digital && (line.outer || line.sharpCorner || magnitude >= 1.4f) && target < base_) {
@@ -886,8 +890,8 @@ FollowOutput LineFollower::control(const LineObservation& line, const TuningPara
     } else {
         const float maxDrop = fastDrift ? 18000.0f * dt :
                               ((digital && magnitude >= 0.9f) ? 14000.0f * dt : (4000.0f + 20000.0f * lookahead) * dt);
-        const float maxRise = (base_ < 1.0f) ? 900.0f * dt
-                                             : ((digital && curveLevel_ > 0.3f) ? 750.0f * dt : 1500.0f * dt);
+        const float maxRise = (base_ < 1.0f) ? 2400.0f * dt
+                                             : ((digital && curveLevel_ > 0.2f) ? 420.0f * dt : 1100.0f * dt);
         base_ = std::clamp(target, std::max(0.0f, base_ - maxDrop), base_ + maxRise);
     }
     output.base = base_;

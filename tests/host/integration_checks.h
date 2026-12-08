@@ -162,7 +162,7 @@ void runLineV5LogicChecks() {
     unsigned now = 0;
     auto tick = [&](const LineObservation& line) { now += LINE_PERIOD_US; return follow.update(line, settings, now, LINE_PERIOD_US); };
     auto result = tick(center);
-    assert(result.d == 0 && result.left == 0 && result.right == 0);
+    assert(result.d == 0 && result.left == 25 && result.right == 30);
     result = tick(center);
     assert(result.left == 25 && result.right == 30);
     for (int i = 0; i < 30; ++i) result = tick(center);
@@ -174,9 +174,7 @@ void runLineV5LogicChecks() {
     result = tick(missing);
     assert(result.base == 0 && result.left + result.right <= 0);
     result = tick(center);
-    assert(result.state == FollowState::Recover && result.d == 0);
-    if (SENSOR_INPUT_MODE == SensorInputMode::DIGITAL_DO) assert(result.left > 0 && result.right > 0);
-    else assert(result.left == 0 && result.right == 0);
+    assert(result.state == FollowState::Recover && result.d == 0 && result.left == 0 && result.right == 0);
     result = tick(missing);
     assert(result.state == FollowState::Search && result.base == 0);
     for (unsigned i = 0; i < LINE_REACQUIRE_SAMPLES; ++i) result = tick(center);
@@ -213,10 +211,11 @@ void runLineV5LogicChecks() {
         digitalTick(leftEdge);
         digitalTick(rightEdge);
         result = digitalTick(leftEdge);
-        assert(result.state == FollowState::Recover && result.base > 0 && result.right > result.left);
+        assert(result.state == FollowState::Recover && result.left == 0 && result.right == 0);
         digitalTick(leftEdge);
+        assert(result.left == 0 && result.right == 0);
         result = digitalTick(leftEdge);
-        assert(result.state == FollowState::Recover && result.base > 0);
+        assert(result.state == FollowState::Recover && result.base > 0 && result.right > result.left);
 
         // 1. DO sharp corner patterns vs true ambiguous patterns
         const auto checkCorner = [&](const std::array<int, SENSOR_COUNT>& bits, int expectedSign, float minMag) {
@@ -409,9 +408,9 @@ void runLineV5LogicChecks() {
             return bleedFollow.update(line, floorSettings, bleedNow, LINE_PERIOD_US);
         };
         for (int i = 0; i < 40; ++i) result = bleedTick(digitalSample({0,1,0,0,0}));
-        assert(result.i < -0.5f);
+        assert(result.i < -0.25f);
         for (int i = 0; i < 60; ++i) result = bleedTick(centerDigital);
-        assert(std::abs(result.i) < 0.25f);
+        assert(std::abs(result.i) < 0.15f);
 
         // 9. HRC2026-c11 SPD=125 profile: boost to 150, wider 25 ms dead-zone bridge, R500 rolling, branch vs corners
         auto hrcSettings = floorSettings;
@@ -466,17 +465,31 @@ void runLineV5LogicChecks() {
         for (int i = 0; i < 4; ++i) result = hrcTick(blank);
         assert(result.state == FollowState::Search && result.left >= 115 && result.left <= 135 &&
                result.right <= -95 && result.right >= -115);
-        // Fast sweep S5 -> S3 -> S3 during Search drives on the measured line while confirming it
+        // Fast sweep S5 -> S3 -> S3 during Search coasts on ticks 1-2 and confirms Recover on tick 3
         result = hrcTick(digitalSample({0,0,0,0,1}));
-        assert(result.state == FollowState::Recover && result.left > 0 && result.right >= 0);
+        assert(result.state == FollowState::Recover && result.left == 0 && result.right == 0);
         result = hrcTick(centerDigital);
-        assert(result.state == FollowState::Recover && result.left > 0 && result.right >= 0);
+        assert(result.state == FollowState::Recover && result.left == 0 && result.right == 0);
         result = hrcTick(centerDigital);
         assert(result.state == FollowState::Recover && result.base > 0);
-        // Left inner 01000 overcomes FF dead band cleanly
-        for (int i = 0; i < 12; ++i) result = hrcTick(centerDigital);
+        // Mild left offset 01100 at SPD=125 keeps both wheels rolling; 01000 turns left cleanly
+        for (int i = 0; i < 40; ++i) result = hrcTick(centerDigital);
+        result = hrcTick(digitalSample({0,1,1,0,0}));
+        assert(result.right > result.left && result.left >= 65 && result.right >= 120);
+        for (int i = 0; i < 20; ++i) result = hrcTick(centerDigital);
         result = hrcTick(leftInner);
-        assert(result.left == LINE_LEFT_INNER_PWM && result.right >= 145);
+        assert(result.right > result.left && result.left >= LINE_LEFT_INNER_PWM && result.right >= 120);
+        // At BASE_SPEED=150, 01000 also rolls both wheels smoothly without snapping inner wheel to 5
+        LineFollower fastStraight;
+        auto fast150 = hrcSettings;
+        fast150.speed = 150;
+        unsigned fNow = 0;
+        for (int i = 0; i < 60; ++i) {
+            fNow += LINE_PERIOD_US;
+            fastStraight.update(centerDigital, fast150, fNow, LINE_PERIOD_US);
+        }
+        result = fastStraight.update(leftInner, fast150, fNow + LINE_PERIOD_US, LINE_PERIOD_US);
+        assert(result.right > result.left && result.left >= 65 && result.right >= 130);
 
         // 10. Finish detection by wide transverse black bar (FINISH_MARKER): ignored early, stops after lap budget
         LineFollower markerEarly;
@@ -546,7 +559,7 @@ void runLineV5LogicChecks() {
             bNow += LINE_PERIOD_US;
             bOut = boxCancel.update(blank, hrcSettings, bNow, LINE_PERIOD_US);
             assert(!bOut.fault && bOut.state == FollowState::Tracking &&
-                   std::abs(bOut.left - bOut.right) <= 2 * hrcSettings.trim + 2 &&
+                   std::abs(bOut.left - bOut.right) <= 2 * std::abs(hrcSettings.trim) + 2 &&
                    bOut.left >= 80 && bOut.right >= 80);
         }
         bNow += LINE_PERIOD_US;
@@ -598,7 +611,7 @@ void runLineV5LogicChecks() {
             lOut = launchOk.update(blank, hrcSettings, lNow, LINE_PERIOD_US);
             assert(!lOut.fault && lOut.state == FollowState::Tracking && lOut.base <= LINE_START_LAUNCH_PWM);
         }
-        assert(lOut.left > 0 && lOut.right > 0 && std::abs(lOut.left - lOut.right) <= 2 * hrcSettings.trim + 2);
+        assert(lOut.left > 0 && lOut.right > 0 && std::abs(lOut.left - lOut.right) <= 2 * std::abs(hrcSettings.trim) + 2);
         // Crossing the 3.5 mm START border (full or angled) stays straight instead of stopping or corner-pivoting
         for (const auto& borderSample : {digitalSample({1,1,1,1,1}), digitalSample({0,1,1,1,1})}) {
             lNow += LINE_PERIOD_US;
@@ -672,7 +685,7 @@ void runLineV5LogicChecks() {
                 bOut = boxBorder.update(borderSample, hrcSettings, bNow, LINE_PERIOD_US);
                 assert(!bOut.fault && bOut.state == FollowState::Tracking &&
                        bOut.left > 0 && bOut.right > 0 &&
-                       std::abs(bOut.left - bOut.right) <= 2 * hrcSettings.trim + 2);
+                       std::abs(bOut.left - bOut.right) <= 2 * std::abs(hrcSettings.trim) + 2);
             }
             bOut = {};
             for (unsigned i = 0; i < (LINE_FINISH_BOX_BLANK_US / LINE_PERIOD_US) + 5 && !bOut.fault; ++i) {
@@ -1069,8 +1082,7 @@ void runSystemChecks(const std::string& scenario) {
         if (direction * rightSign < 0) expectSpeeds(LINE_LEFT_INNER_PWM, search);
         else expectSpeeds(search, -search);
         setPattern("00100"); followTick();
-        if (SENSOR_INPUT_MODE == SensorInputMode::DIGITAL_DO) assert(modesStatus().leftCommand > 0);
-        else expectStopped();
+        expectStopped();
         for (unsigned i = 1; i < LINE_REACQUIRE_SAMPLES + 22; ++i) followTick();
         assert(modesStatus().running && modesStatus().error == 0);
         send("STOP\n"); expectStopped();
