@@ -1,85 +1,170 @@
 <!DOCTYPE html>
 <html lang="vi">
 <head>
-  <meta charset="utf-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1" />
-  <title>HUSTROY HRC 2026 — Mô hình 3D Studio (Three.js PBR + HDRI)</title>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>HUSTROY HRC 2026 — Mô hình 3D Studio v2 (Staged Explode + X-Ray + Labels)</title>
   <style>
+    :root {
+      --bg: #080d1a;
+      --panel: rgba(15, 23, 42, 0.78);
+      --border: rgba(148, 163, 184, 0.22);
+      --text: #f1f5f9;
+      --muted: #94a3b8;
+      --accent: #38bdf8;
+      --green: #10b981;
+      --label-bg: rgba(15, 23, 42, 0.84);
+      --label-border: rgba(148, 163, 184, 0.28);
+      --leader-color: rgba(148, 163, 184, 0.52);
+    }
+    body.light-ui {
+      --panel: rgba(255, 255, 255, 0.84);
+      --border: rgba(100, 116, 139, 0.24);
+      --text: #0f172a;
+      --muted: #475569;
+      --accent: #0284c7;
+      --label-bg: rgba(255, 255, 255, 0.88);
+      --label-border: rgba(100, 116, 139, 0.30);
+      --leader-color: rgba(71, 85, 105, 0.55);
+    }
     * { box-sizing: border-box; }
     html, body {
       margin: 0; padding: 0; width: 100%; height: 100%; overflow: hidden;
-      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Arial, sans-serif;
-      background: #0b1120; color: #f8fafc;
+      background: var(--bg); color: var(--text);
+      font-family: "Segoe UI", system-ui, -apple-system, sans-serif;
+      user-select: none;
     }
-    #viewport { width: 100vw; height: 100vh; display: block; cursor: grab; }
+    #viewport { width: 100%; height: 100%; display: block; cursor: grab; }
     #viewport:active { cursor: grabbing; }
 
+    /* Pinned 3D Callout Labels + SVG Leader Lines */
+    #labels-layer {
+      position: fixed; inset: 0; pointer-events: none; z-index: 6; overflow: hidden;
+      transition: opacity .25s ease;
+    }
+    #labels-layer.hidden { opacity: 0; pointer-events: none; }
+    .label {
+      position: absolute; left: 0; top: 0; white-space: nowrap;
+      padding: 5px 10px; border-radius: 8px;
+      background: var(--label-bg);
+      border: 1px solid var(--label-border);
+      backdrop-filter: blur(10px);
+      font-size: 11px; line-height: 1.25;
+      pointer-events: auto; cursor: pointer;
+      transition: border-color .18s, transform .08s linear, background .18s, box-shadow .18s;
+      box-shadow: 0 4px 14px rgba(0, 0, 0, 0.22);
+    }
+    .label b { display: block; font-weight: 700; color: var(--text); }
+    .label span { display: block; font-size: 10px; color: var(--muted); }
+    .label:hover, .label.focus {
+      border-color: var(--accent);
+      box-shadow: 0 0 0 1px var(--accent), 0 8px 20px rgba(2, 132, 199, 0.28);
+    }
+    .label.focus b { color: var(--accent); }
+    .leader {
+      fill: none; stroke: var(--leader-color); stroke-width: 1.25;
+      stroke-linecap: round; stroke-linejoin: round;
+      transition: stroke .18s, stroke-width .18s;
+    }
+    .leader.focus { stroke: var(--accent); stroke-width: 2; }
+    .leader-dot { fill: var(--accent); opacity: 0.85; }
+
     .hud-top {
-      position: fixed; top: 14px; left: 14px; right: 14px; z-index: 10;
-      display: flex; flex-wrap: wrap; justify-content: space-between; align-items: flex-start; gap: 10px;
-      pointer-events: none;
+      position: fixed; top: 14px; left: 16px; right: 16px;
+      display: flex; justify-content: space-between; align-items: flex-start;
+      gap: 12px; pointer-events: none; z-index: 12; flex-wrap: wrap;
     }
     .panel {
       pointer-events: auto;
-      background: rgba(15, 23, 42, 0.78);
+      background: var(--panel);
       backdrop-filter: blur(14px);
-      border: 1px solid rgba(148, 163, 184, 0.22);
-      border-radius: 12px;
-      padding: 12px 15px;
-      box-shadow: 0 12px 32px rgba(0, 0, 0, 0.32);
+      -webkit-backdrop-filter: blur(14px);
+      border: 1px solid var(--border);
+      border-radius: 14px;
+      box-shadow: 0 14px 36px rgba(0, 0, 0, 0.28);
     }
-    .brand h1 { margin: 0; font-size: 16px; font-weight: 800; letter-spacing: 0.01em; color: #fff; }
-    .brand p { margin: 3px 0 0; font-size: 12px; color: #94a3b8; }
-    .chips { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
+    .brand { padding: 11px 15px; max-width: 470px; }
+    .brand h1 { margin: 0 0 3px; font-size: 15px; font-weight: 800; letter-spacing: 0.2px; }
+    .brand p { margin: 0; font-size: 11.5px; color: var(--muted); line-height: 1.4; }
+    .chips { display: flex; flex-wrap: wrap; gap: 5px; margin-top: 7px; }
     .chip {
-      font-size: 11px; font-family: ui-monospace, Consolas, monospace;
-      padding: 3px 8px; border-radius: 6px;
-      background: rgba(56, 189, 248, 0.14); border: 1px solid rgba(56, 189, 248, 0.35); color: #7dd3fc;
+      font-size: 10.5px; font-weight: 700; padding: 2px 8px; border-radius: 999px;
+      background: rgba(56, 189, 248, 0.14); color: var(--accent);
+      border: 1px solid rgba(56, 189, 248, 0.28);
     }
 
-    .controls { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+    .controls { padding: 7px; display: flex; flex-wrap: wrap; gap: 5px; align-items: center; }
     .btn {
-      border: 1px solid rgba(148,163,184,0.28); background: rgba(30,41,59,0.88); color: #e2e8f0;
-      padding: 6px 11px; border-radius: 7px; font-size: 12px; font-weight: 600; cursor: pointer;
-      transition: all 0.15s;
+      border: 1px solid var(--border);
+      background: rgba(148, 163, 184, 0.12);
+      color: var(--text);
+      padding: 6px 10px; border-radius: 9px;
+      font-size: 11.5px; font-weight: 600; cursor: pointer;
+      transition: all .15s ease; text-decoration: none;
+      display: inline-flex; align-items: center; gap: 5px;
     }
-    .btn:hover { background: #334155; border-color: #60a5fa; color: #fff; }
-    .btn.active { background: #2563eb; border-color: #3b82f6; color: #fff; }
-    .btn.green { background: #059669; border-color: #10b981; color: #fff; }
+    .btn:hover { background: rgba(56, 189, 248, 0.18); border-color: var(--accent); }
+    .btn.active { background: #0284c7; border-color: #38bdf8; color: #fff; }
+    .btn.green { background: #059669; border-color: #34d399; color: #fff; }
     .btn.green:hover { background: #047857; }
+    .btn.amber.active { background: #d97706; border-color: #fbbf24; color: #fff; }
 
-    /* Right Floating Inspector (Raycasting) */
+    /* Interactive Inspector Card (collapsible bottom-right) */
     .inspector {
-      position: fixed; right: 14px; top: 94px; width: 300px; z-index: 10;
-      max-height: calc(100vh - 180px); overflow-y: auto;
+      position: fixed; right: 16px; bottom: 72px; width: 300px;
+      padding: 13px 15px; z-index: 12;
+      transition: transform .2s ease, opacity .2s ease;
     }
-    @media (max-width: 760px) { .inspector { display: none; } }
+    .inspector.collapsed { transform: translateY(12px); opacity: 0; pointer-events: none; }
     .insp-head { display: flex; justify-content: space-between; align-items: center; gap: 8px; margin-bottom: 6px; }
     .insp-badge {
-      font-size: 10.5px; font-weight: 700; padding: 2px 8px; border-radius: 99px;
-      background: rgba(56,189,248,0.18); color: #7dd3fc; border: 1px solid rgba(56,189,248,0.35);
+      font-size: 10px; font-weight: 800; text-transform: uppercase; letter-spacing: .04em;
+      padding: 2px 8px; border-radius: 999px; background: rgba(16, 185, 129, 0.18); color: #10b981;
     }
-    .insp-title { margin: 0 0 6px; font-size: 14.5px; font-weight: 800; color: #fff; }
-    .insp-desc { margin: 0 0 10px; font-size: 12px; color: #cbd5e1; line-height: 1.5; }
-    .insp-specs {
-      background: rgba(2, 6, 23, 0.55); border: 1px solid rgba(148,163,184,0.18);
-      border-radius: 8px; padding: 8px 10px; font-size: 11.5px; font-family: ui-monospace, Consolas, monospace;
-      color: #e2e8f0;
+    .insp-close {
+      background: none; border: none; color: var(--muted); font-size: 15px; cursor: pointer;
+      padding: 0 4px; line-height: 1;
     }
-    .insp-specs div + div { margin-top: 4px; }
-    .insp-hint { margin-top: 8px; font-size: 11px; color: #94a3b8; }
+    .insp-close:hover { color: var(--text); }
+    .insp-title { margin: 0 0 5px; font-size: 14px; font-weight: 800; }
+    .insp-desc { margin: 0 0 9px; font-size: 11.5px; color: var(--muted); line-height: 1.45; }
+    .insp-specs { display: grid; gap: 4px; }
+    .insp-spec {
+      font-size: 11px; padding: 5px 8px; border-radius: 7px;
+      background: rgba(148, 163, 184, 0.12); border-left: 3px solid var(--accent);
+      font-family: Consolas, "Segoe UI", monospace;
+    }
+    .insp-hint {
+      margin-top: 9px; font-size: 10.5px; color: var(--muted);
+      border-top: 1px dashed var(--border); padding-top: 7px;
+    }
 
     .hud-bottom {
-      position: fixed; bottom: 14px; left: 14px; right: 14px; z-index: 10;
-      display: flex; flex-wrap: wrap; justify-content: space-between; align-items: flex-end; gap: 10px;
-      pointer-events: none;
+      position: fixed; left: 16px; right: 16px; bottom: 14px;
+      display: flex; justify-content: center; pointer-events: none; z-index: 12;
     }
-    .slider-row { display: flex; flex-wrap: wrap; align-items: center; gap: 14px; font-size: 12px; color: #cbd5e1; }
-    .slider-row label { display: flex; align-items: center; gap: 7px; cursor: pointer; user-select: none; }
-    input[type="range"] { accent-color: #38bdf8; width: 125px; }
-    select.theme-sel {
-      background: rgba(30,41,59,0.95); color: #f8fafc; border: 1px solid rgba(148,163,184,0.3);
-      border-radius: 6px; padding: 4px 8px; font-size: 12px; cursor: pointer;
+    .slider-row {
+      padding: 8px 14px; display: flex; flex-wrap: wrap; align-items: center; gap: 12px;
+      font-size: 11.5px;
+    }
+    .slider-row label { display: flex; align-items: center; gap: 6px; cursor: pointer; }
+    input[type="range"] { width: 132px; accent-color: #38bdf8; cursor: pointer; }
+    .stage-pill {
+      font-size: 10.5px; font-weight: 700; min-width: 72px; text-align: center;
+      padding: 2px 7px; border-radius: 999px;
+      background: rgba(56, 189, 248, 0.14); color: var(--accent);
+    }
+    .theme-sel {
+      background: rgba(148, 163, 184, 0.14); color: var(--text);
+      border: 1px solid var(--border); border-radius: 7px;
+      padding: 4px 8px; font-size: 11.5px; font-weight: 600; cursor: pointer;
+    }
+    .theme-sel option { background: #0f172a; color: #f8fafc; }
+
+    @media (max-width: 900px) {
+      #labels-layer { display: none; }
+      .inspector { left: 12px; right: 12px; width: auto; bottom: 88px; }
+      .brand p, .chips { display: none; }
     }
   </style>
   <script type="importmap">
@@ -93,11 +178,12 @@
 </head>
 <body>
   <canvas id="viewport"></canvas>
+  <div id="labels-layer"></div>
 
   <div class="hud-top">
     <div class="panel brand">
-      <h1>HUSTROY HRC 2026 — Mô hình 3D Studio (PBR + HDRI)</h1>
-      <p>Kéo chuột xoay 360° · Bấm trực tiếp vào bất kỳ linh kiện nào trên xe để xem thông số &amp; chân GPIO</p>
+      <h1>HUSTROY HRC 2026 — Mô hình 3D Studio v2 (PBR · Explode · X-Ray)</h1>
+      <p>Kéo xoay 360° · Bấm vào nhãn hoặc linh kiện 3D để soi chi tiết &amp; chân GPIO</p>
       <div class="chips">
         <span class="chip">Xe: 155 × 116 mm</span>
         <span class="chip">PCB: 92 × 72 mm</span>
@@ -108,11 +194,14 @@
 
     <div class="panel controls">
       <button class="btn active" data-cam="iso">3D Studio</button>
+      <button class="btn" data-cam="pcb">Cận PCB</button>
       <button class="btn" data-cam="front">Mặt trước</button>
-      <button class="btn" data-cam="top">Mặt trên (PCB)</button>
-      <button class="btn" data-cam="side">Mặt hông (Gờ 6mm)</button>
+      <button class="btn" data-cam="top">Mặt trên</button>
+      <button class="btn" data-cam="side">Hông (Gờ 6mm)</button>
+      <button class="btn amber" id="btn-xray">X-Ray</button>
+      <button class="btn active" id="btn-labels">Nhãn 3D</button>
       <button class="btn" id="btn-spin">Tự xoay</button>
-      <a class="btn" href="./mo-hinh-xe-pcb.html" style="text-decoration:none;display:inline-flex;align-items:center">Poster 2D</a>
+      <a class="btn" href="./mo-hinh-xe-pcb.html">Poster 2D</a>
       <button class="btn green" id="btn-shot">Chụp PNG HD</button>
     </div>
   </div>
@@ -120,28 +209,31 @@
   <!-- Interactive Raycast Inspector -->
   <div class="panel inspector" id="inspector">
     <div class="insp-head">
-      <span style="font-size:11px;font-weight:700;color:#94a3b8;text-transform:uppercase;letter-spacing:.05em">Chi tiết linh kiện</span>
-      <span class="insp-badge" id="insp-owner">Nguồn điện</span>
+      <span class="insp-badge" id="insp-owner">Team Nguồn &amp; Điện</span>
+      <button class="insp-close" id="insp-close" title="Thu gọn">×</button>
     </div>
     <h2 class="insp-title" id="insp-title">Bo mạch PCB 2 lớp (92 × 72 mm)</h2>
     <p class="insp-desc" id="insp-desc"></p>
     <div class="insp-specs" id="insp-specs"></div>
-    <div class="insp-hint">💡 Click trực tiếp lên các bộ phận trên xe 3D để đổi mục xem.</div>
+    <div class="insp-hint">💡 Kéo thanh <b>Tách tầng</b> để xem trình tự tháo lắp 4 lớp cơ khí + điện tử.</div>
   </div>
 
   <div class="hud-bottom">
     <div class="panel slider-row">
       <label>
-        <strong>Tách tầng PCB (Exploded):</strong>
-        <input id="explode" type="range" min="0" max="1" step="0.01" value="0" />
+        <strong>Tách tầng (4 bước):</strong>
+        <input id="explode" type="range" min="0" max="1" step="0.005" value="0" />
+        <span class="stage-pill" id="explode-pct">Lắp ráp</span>
       </label>
+      <button class="btn" id="btn-explode-toggle">Tách / Gộp</button>
+      <label><input id="chk-shroud" type="checkbox" checked /> Vách che nắng IR</label>
       <label><input id="chk-bump" type="checkbox" checked /> Gờ 6 mm &amp; Trụ Ø20×50</label>
-      <label><input id="chk-bloom" type="checkbox" checked /> Phát sáng LED (Bloom)</label>
+      <label><input id="chk-bloom" type="checkbox" checked /> LED Bloom</label>
       <label>
         Nền:
         <select id="theme-sel" class="theme-sel">
           <option value="dark">Studio Tối</option>
-          <option value="cream">Giấy Kem (Isometric)</option>
+          <option value="cream">Giấy Kem</option>
           <option value="white">Trắng tinh (Slide)</option>
         </select>
       </label>
@@ -157,563 +249,1300 @@
     import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js';
     import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
 
+    // =========================================================================
+    // 1. PART METADATA (HRC 2026 SPEC & TEAM OWNERSHIP)
+    // =========================================================================
     const PART_INFO = {
       pcb: {
         owner: "Team Nguồn & Điện",
         title: "Bo mạch PCB 2 lớp (92 × 72 mm)",
-        desc: "Thay thế hoàn toàn breadboard và dây jumper. Gắn trên 4 trụ đồng M3 cao 18 mm, có đường mạch đồng rõ ràng, phủ mass GND 2 mặt, tụ lọc VM chống BROWNOUT và công tắc cứng.",
+        desc: "Thay thế toàn bộ breadboard & dây jumper. Phủ mass GND 2 mặt, tụ lọc VM 2×470 µF chống sụt áp BROWNOUT, công tắc cứng + cầu chia áp ECHO tích hợp sẵn.",
         specs: [
           "Kích thước: 92 × 72 × 1.6 mm (EasyEDA)",
-          "4 lỗ vít M3 (Ø3.2 mm) cách mép 4 mm",
-          "Tụ lọc: 2× 220–470 µF (16V) + 100 nF",
-          "Trở STBY 10 kΩ + Cầu chia áp ECHO 1k/2k"
+          "4 lỗ M3 (Ø3.2 mm) trên trụ đồng 25 mm",
+          "Tụ lọc VM: 2× 470 µF 16V + 100 nF",
+          "R_STBY 10 kΩ + Cầu chia áp 1 kΩ / 2 kΩ"
         ]
       },
       esp32: {
-        owner: "Nguồn + Code",
-        title: "ESP32-WROOM-32 (30 chân)",
-        desc: "Cắm trên 2 thanh header cái 1×15 chân để thay nóng trong Pit Stop. Cổng USB-C quay về phía đuôi xe (-X) cho dễ cắm cáp; nút BOOT (GPIO0) lộ rõ phía trên.",
+        owner: "Nguồn + Code (Phú / Nam)",
+        title: "DOIT ESP32 DEVKIT V1 (30 chân)",
+        desc: "Bản DOIT ESP32 DEVKIT V1 (30 chân, chip nạp CP2102, cổng Micro-USB) cắm trên 2 thanh header cái 1×15 chân để thay nóng trong Pit Stop. Cổng Micro-USB quay về đuôi xe (-X), ăng-ten PCB hướng ra mũi thoáng sóng.",
         specs: [
-          "USB-C hướng ra đuôi xe (-X)",
-          "BOOT: GPIO0 · LED trạng thái: GPIO2",
-          "Wi-Fi Web Test: esp32dev-wifi (192.168.4.1)"
+          "Board: DOIT ESP32 DEVKIT V1 (30P · 51.5×28 mm)",
+          "Cổng nạp: Micro-USB (CP2102) · Nút EN & BOOT",
+          "GPIO 36, 35, 34, 32, 33 ← 5×TCRT5000 DO",
+          "GPIO 18 (TRIG), GPIO 26 (ECHO) ← HC-SR04P"
         ]
       },
       tb6612: {
-        owner: "Team Nguồn & Điện",
-        title: "Driver cầu H TB6612FNG",
-        desc: "Đặt thẳng phía trên trục 2 motor N20 giúp dây AO1/AO2, BO1/BO2 ngắn nhất. Cần kiểm tra lại kênh B trước khi đặt PCB để mở chiều lùi cho bánh trái.",
+        owner: "Nguồn & Điện",
+        title: "Driver Động cơ TB6612FNG",
+        desc: "Cầu H MOSFET nội trở thấp, cấp nguồn trực tiếp từ 2S Li-ion qua mạch đồng dày ≥ 1.2 mm. Bản PCB mới nối đủ AIN1/AIN2 & BIN1/BIN2 giúp 2 bánh tiến/lùi đối xứng.",
         specs: [
           "Kênh A (Phải): PWMA=25, AIN1=22, AIN2=27",
           "Kênh B (Trái): PWMB=19, BIN1=21, BIN2=4",
-          "STBY = GPIO23 (kéo xuống 10 kΩ → GND)"
-        ]
-      },
-      sensors: {
-        owner: "Thắng + Phú",
-        title: "Cụm 5 mắt TCRT5000 (DIGITAL_DO)",
-        desc: "5 mắt xanh dương xếp sát nhau ở mũi xe, nâng khoảng sáng gầm lên 9 mm để vượt gọn 3 gờ giảm tốc cao 6 mm mà không chạm gầm. Chỉnh lại biến trở từng mắt trên bạt PVC.",
-        specs: [
-          "Thứ tự trái → phải (S1..S5): 36, 35, 34, 32, 33",
-          "Gầm cảm biến: 9 mm (hở 3 mm trên gờ 6 mm)",
-          "Phú: Đảo màu (11011→đảo bit) + Đứt line 70 mm"
+          "STBY = GPIO 23 (kéo lên 3V3 qua 10 kΩ)",
+          "VM = 7.4–8.4V · VCC logic = 3.3V"
         ]
       },
       ultrasonic: {
-        owner: "Thắng + Nam",
-        title: "Cảm biến siêu âm HC-SR04P",
-        desc: "Lắp trên giá chữ L phía trên cụm TCRT5000, tâm 2 đầu thu phát cao 28 mm nhìn ngang song song mặt sân để bắt chuẩn trụ Ø20×50 mm không bị phản xạ từ gờ 6 mm.",
+        owner: "Nam (Code) + Thắng (Gá)",
+        title: "Cảm biến Siêu âm HC-SR04P",
+        desc: "Gắn cố định trên gá in 3D phía mũi xe ở cao độ H = 28 mm, hướng thẳng tâm trụ vật cản Ø20×50 mm. Phát hiện sớm ở 15–25 cm để né và quay lại line trước 3 giây.",
         specs: [
-          "GPIO đề xuất: TRIG=18, ECHO=26 (hoặc 39/VN)",
-          "Cầu chia áp 1 kΩ + 2 kΩ nếu ECHO = 5V",
-          "Nam: Đọc bằng attachInterrupt(), né < 2 s"
+          "Nguồn 3.3V (HC-SR04P) hoặc 5V + chia áp",
+          "TRIG = GPIO 18 · ECHO = GPIO 26",
+          "Tâm mắt đo: H = 28 mm · Ngang 0°",
+          "Tránh vật cản Ø20×50 mm / 20×20×50 mm"
         ]
       },
-      drive: {
+      sensors: {
+        owner: "Phú (Code) + Thắng (Gá)",
+        title: "Thanh 5× TCRT5000 (Digital DO)",
+        desc: "5 mắt hồng ngoại đặt sát mũi xe ở gầm 9 mm (vượt an toàn gờ 6 mm). Mỗi mắt tự phát tia IR 940 nm xuống sân và nhận phản xạ bên trong hộp che tối, tránh hoàn toàn nhiễu nắng.",
+        specs: [
+          "S1..S5 (Trái → Phải): 36, 35, 34, 32, 33",
+          "Khoảng cách mặt sân: 9 mm (> gờ 6 mm)",
+          "5 LED xanh báo trạng thái từng mắt real-time",
+          "Chống nhiễu nền PVC bóng nhờ vách che đen nhám"
+        ]
+      },
+      shroud: {
         owner: "Thắng (Cơ khí)",
-        title: "Khung mica + 2 Motor N20 + Pin",
-        desc: "Khung mica trong suốt 150×90 mm, 2 bánh cao su bản rộng Ø34 mm (khoảng cách 2 bánh 88 mm), bánh bi cầu sau và khay pin đặt sát trục bánh để giảm mô-men quán tính.",
+        title: "Vách che nắng 2 tầng (Light Skirt)",
+        desc: "Hộp che 4 mặt màu đen nhám bao kín thanh 5×TCRT5000 giúp tạo 'phòng tối' để cảm biến chỉ bắt đúng tia IR 940 nm do chính nó chiếu xuống. Phần khung cứng giữ cao 8.5 mm, viền dưới bằng cao su/nỉ mềm xẻ răng rủ xuống 2.5 mm nên tự gập qua gờ 6 mm.",
         specs: [
-          "Tổng kích thước xe: 155 × 116 mm (≤ 250×250)",
-          "Bánh chủ động Ø34 mm, wheelTrack = 88 mm",
-          "Test thực tế leo 3 gờ 100×18×6 mm cách 100 mm"
+          "Kích thước hộp: 102 × 26 mm (đen nhám, có 4 vách ngăn)",
+          "Khung cứng (EVA/PLA đen): đáy cách sân 8.5 mm",
+          "Viền rèm mềm xẻ răng: rủ xuống cách sân 2.5 mm",
+          "Bấm X-Ray hoặc Tách tầng để soi 5 mắt IR bên trong"
         ]
       },
-      obstacles: {
-        owner: "Thể lệ HRC 2026",
-        title: "Gờ giảm tốc 6 mm & Trụ Ø20×50 mm",
-        desc: "Mô phỏng đúng tỷ lệ thật 1:1 theo Workshop HRC 2026 trên vạch line 18 mm. Giúp cả team kiểm tra góc quét siêu âm và khoảng sáng gầm ngay trên 3D.",
+      motors: {
+        owner: "Thắng (Cơ khí)",
+        title: "2× Motor N20 + Bánh cao su có gai",
+        desc: "Cặp motor giảm tốc N20 vỏ đồng bắt gá chữ L nhôm cứng, vệt bánh 88 mm. Lốp cao su bản rộng tăng độ bám khi leo 3 gờ giảm tốc 100×18×6 mm cách nhau 100 mm.",
         specs: [
-          "Gờ giảm tốc: 100 × 18 × 6 mm (3 gờ cách 100 mm)",
-          "Vật cản: Trụ Ø20×50 mm hoặc hộp 20×20×50 mm",
-          "Mất line ≥ 3 s = DNF · Vật nhỏ cách line 300 mm"
+          "Đường kính bánh: Ø36 mm · Rộng 14 mm",
+          "Vệt bánh (Wheel Track): 88 mm",
+          "Lệch trọng tâm về trục bánh chủ động",
+          "Trụ bi cầu đuôi Ø12 mm chống lật khi vượt gờ"
+        ]
+      },
+      battery: {
+        owner: "Team Nguồn & Điện",
+        title: "Khối Pin 2S Li-ion 7.4V (Khoang giữa)",
+        desc: "Đặt gọn trên MẶT TRÊN tấm mica, kẹp giữa tầng Mica và tầng PCB (khoang cao 25 mm). Giữ gầm bụng thoáng 18.5 mm vượt mượt gờ giảm tốc 6 mm và trượt tháo thay pin nhanh lúc thi.",
+        specs: [
+          "Vị trí: Khoang giữa 2 tầng (trên mica, hở PCB 5 mm)",
+          "Khoảng sáng gầm bụng: 18.5 mm (> 3× gờ 6 mm)",
+          "Điện áp: 7.4V (đầy 8.4V ≤ 12V luật) · 2× 18650"
+        ]
+      },
+      chassis: {
+        owner: "Thắng (Cơ khí)",
+        title: "Khung gầm Mica 3 mm + 4 Trụ đồng 25 mm",
+        desc: "Khung đế mica trong dày 3 mm cắt CNC, gầm bụng thoáng sạch 18.5 mm không treo pin dưới đáy. 4 trụ đồng lục giác M3 cao 25 mm đỡ tầng PCB và ôm gọn khay pin 2S ở khoang giữa.",
+        specs: [
+          "Kích thước tổng xe: 155 × 116 mm (≤ 250×250)",
+          "Khoảng sáng gầm bụng: 18.5 mm (vượt gờ 6 mm)",
+          "4 trụ đồng lục giác M3 cao 25 mm"
+        ]
+      },
+      track: {
+        owner: "Luật HRC 2026",
+        title: "Sân PVC + Gờ 6 mm + Trụ Ø20×50 mm",
+        desc: "Mô phỏng chuẩn tỷ lệ 1:1 theo thể lệ HRC 2026: vạch đen 18 mm trên bạt PVC mờ, gờ giảm tốc 100×18×6 mm và vật cản trụ vàng Ø20×50 mm đặt giữa line.",
+        specs: [
+          "Vạch line: 18 ± 2 mm · Cua nhỏ nhất R100",
+          "Gờ giảm tốc: 3 thanh 100 × 18 × 6 mm",
+          "Vật cản: Trụ Ø20×50 mm · Không mất line ≥ 3 s"
         ]
       }
     };
 
-    function setInspector(id) {
-      const info = PART_INFO[id] || PART_INFO.pcb;
-      document.getElementById('insp-owner').textContent = info.owner;
-      document.getElementById('insp-title').textContent = info.title;
-      document.getElementById('insp-desc').textContent = info.desc;
-      document.getElementById('insp-specs').innerHTML = info.specs.map(s => `<div>• ${s}</div>`).join('');
-    }
-    setInspector('pcb');
-
     // =========================================================================
-    // RENDERER + STUDIO HDRI (RoomEnvironment) + COMPOSER BLOOM
+    // 2. RENDERER + 4x MSAA HALFFLOAT COMPOSER + STUDIO ROOM ENVIRONMENT
     // =========================================================================
     const canvas = document.getElementById('viewport');
-    const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, preserveDrawingBuffer: true });
+    const renderer = new THREE.WebGLRenderer({
+      canvas,
+      antialias: false, // MSAA handled inside HalfFloat EffectComposer render target
+      preserveDrawingBuffer: true,
+      powerPreference: 'high-performance'
+    });
     renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
     renderer.setSize(window.innerWidth, window.innerHeight);
     renderer.shadowMap.enabled = true;
-    renderer.shadowMap.type = THREE.PCFShadowMap; // modern soft shadow
+    renderer.shadowMap.type = THREE.PCFSoftShadowMap;
     renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    renderer.toneMappingExposure = 1.05;
+    renderer.toneMappingExposure = 1.06;
+    renderer.outputColorSpace = THREE.SRGBColorSpace;
 
     const scene = new THREE.Scene();
-    scene.background = new THREE.Color(0x0b1120);
-    scene.fog = new THREE.Fog(0x0b1120, 480, 1050);
+    scene.background = new THREE.Color(0x080d1a);
+    scene.fog = new THREE.FogExp2(0x080d1a, 0.0014);
 
-    // Real Studio IBL Reflections via RoomEnvironment
+    // Studio HDRI reflections via RoomEnvironment PMREM
     const pmrem = new THREE.PMREMGenerator(renderer);
-    scene.environment = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
-    scene.environmentIntensity = 0.85;
+    const envRT = pmrem.fromScene(new RoomEnvironment(), 0.04);
+    scene.environment = envRT.texture;
+    scene.environmentIntensity = 0.88;
 
-    const camera = new THREE.PerspectiveCamera(36, window.innerWidth / window.innerHeight, 1, 2000);
-    camera.position.set(162, 128, 168);
+    // Long-lens product camera (FOV 34° per threejs-scene guidance)
+    const camera = new THREE.PerspectiveCamera(34, window.innerWidth / window.innerHeight, 2, 1800);
+    camera.position.set(225, 162, 215);
 
     const controls = new OrbitControls(camera, renderer.domElement);
     controls.enableDamping = true;
-    controls.dampingFactor = 0.06;
-    controls.target.set(18, 22, 0);
-    controls.maxPolarAngle = Math.PI / 2 - 0.02;
-    controls.minDistance = 75;
-    controls.maxDistance = 480;
+    controls.dampingFactor = 0.065;
+    controls.target.set(20, 26, 0);
+    controls.minDistance = 85;
+    controls.maxDistance = 680;
+    controls.maxPolarAngle = Math.PI / 2 - 0.025;
 
-    // Post-processing subtle Bloom for LEDs
-    const composer = new EffectComposer(renderer);
+    // 4x MSAA HalfFloat render target for crisp edges with UnrealBloomPass
+    const rt = new THREE.WebGLRenderTarget(window.innerWidth, window.innerHeight, {
+      type: THREE.HalfFloatType,
+      samples: 4
+    });
+    const composer = new EffectComposer(renderer, rt);
     composer.addPass(new RenderPass(scene, camera));
-    const bloomPass = new UnrealBloomPass(new THREE.Vector2(window.innerWidth, window.innerHeight), 0.28, 0.35, 0.92);
+    const bloomPass = new UnrealBloomPass(
+      new THREE.Vector2(window.innerWidth, window.innerHeight),
+      0.26, // subtle studio bloom
+      0.42,
+      0.92
+    );
     composer.addPass(bloomPass);
     composer.addPass(new OutputPass());
 
-    // Studio Key + Rim Lights
-    const keyLight = new THREE.DirectionalLight(0xfffaf0, 2.2);
-    keyLight.position.set(140, 240, 130);
+    // =========================================================================
+    // 3. STUDIO 3-POINT LIGHTING WITH TIGHT 2048 SOFT SHADOW FRUSTUM
+    // =========================================================================
+    const hemiLight = new THREE.HemisphereLight(0xe0f2fe, 0x1e293b, 0.42);
+    scene.add(hemiLight);
+
+    const keyLight = new THREE.DirectionalLight(0xfff8ee, 2.35);
+    keyLight.position.set(170, 250, 155);
     keyLight.castShadow = true;
     keyLight.shadow.mapSize.set(2048, 2048);
-    keyLight.shadow.camera.near = 40;
+    keyLight.shadow.camera.near = 60;
     keyLight.shadow.camera.far = 650;
-    keyLight.shadow.camera.left = -190; keyLight.shadow.camera.right = 190;
-    keyLight.shadow.camera.top = 190; keyLight.shadow.camera.bottom = -190;
-    keyLight.shadow.bias = -0.0004;
-    keyLight.shadow.radius = 2.5;
+    keyLight.shadow.camera.left = -210;
+    keyLight.shadow.camera.right = 230;
+    keyLight.shadow.camera.top = 180;
+    keyLight.shadow.camera.bottom = -180;
+    keyLight.shadow.bias = -0.0003;
+    keyLight.shadow.normalBias = 0.45;
+    keyLight.shadow.radius = 2.8;
     scene.add(keyLight);
 
-    const fillLight = new THREE.DirectionalLight(0xbae6fd, 0.65);
-    fillLight.position.set(-160, 110, -140);
+    const rimLight = new THREE.DirectionalLight(0x38bdf8, 1.05);
+    rimLight.position.set(-190, 130, -140);
+    scene.add(rimLight);
+
+    const fillLight = new THREE.DirectionalLight(0xfde68a, 0.48);
+    fillLight.position.set(-60, 75, 190);
     scene.add(fillLight);
 
     // =========================================================================
-    // PROCEDURAL HIGH-RES CANVAS TEXTURES (SRGBColorSpace + Max Anisotropy)
+    // 4. HIGH-RESOLUTION PROCEDURAL CANVAS TEXTURES
     // =========================================================================
-    const maxAniso = renderer.capabilities.getMaxAnisotropy();
-
-    function makeCanvasTex(w, h, drawFn) {
+    const maxAniso = Math.min(renderer.capabilities.getMaxAnisotropy(), 8);
+    function makeCanvasTexture(w, h, drawFn, repeatX = 1, repeatY = 1) {
       const c = document.createElement('canvas');
       c.width = w; c.height = h;
-      drawFn(c.getContext('2d'), w, h);
+      const ctx = c.getContext('2d');
+      drawFn(ctx, w, h);
       const tex = new THREE.CanvasTexture(c);
       tex.colorSpace = THREE.SRGBColorSpace;
       tex.anisotropy = maxAniso;
+      if (repeatX > 1 || repeatY > 1) {
+        tex.wrapS = tex.wrapT = THREE.RepeatWrapping;
+        tex.repeat.set(repeatX, repeatY);
+      }
       return tex;
     }
 
-    // 1. Custom PCB 92x72mm Silkscreen + Copper Traces Texture
-    const pcbTopTex = makeCanvasTex(1024, 800, (g, w, h) => {
-      g.fillStyle = '#135e32';
-      g.fillRect(0, 0, w, h);
-      // Subtle FR4 fiberglass weave
-      g.strokeStyle = 'rgba(255,255,255,0.035)';
-      g.lineWidth = 2;
-      for (let x = 0; x < w; x += 14) { g.beginPath(); g.moveTo(x,0); g.lineTo(x,h); g.stroke(); }
-      for (let y = 0; y < h; y += 14) { g.beginPath(); g.moveTo(0,y); g.lineTo(w,y); g.stroke(); }
+    // 4a. Custom 2-layer PCB Top Texture (2048x1536)
+    const pcbTopTex = makeCanvasTexture(2048, 1536, (ctx, w, h) => {
+      // Deep emerald-navy solder mask gradient
+      const grad = ctx.createLinearGradient(0, 0, w, h);
+      grad.addColorStop(0, '#0a3a2f');
+      grad.addColorStop(0.5, '#072f28');
+      grad.addColorStop(1, '#082622');
+      ctx.fillStyle = grad;
+      ctx.fillRect(0, 0, w, h);
 
-      // Copper traces under soldermask (lighter green)
-      g.strokeStyle = '#22a055';
-      g.lineWidth = 7;
-      g.lineCap = 'round'; g.lineJoin = 'round';
+      // Subtle fiberglass weave micro-grid
+      ctx.strokeStyle = 'rgba(255,255,255,0.022)';
+      ctx.lineWidth = 2;
+      for (let x = 0; x < w; x += 24) { ctx.beginPath(); ctx.moveTo(x, 0); ctx.lineTo(x, h); ctx.stroke(); }
+      for (let y = 0; y < h; y += 24) { ctx.beginPath(); ctx.moveTo(0, y); ctx.lineTo(w, y); ctx.stroke(); }
+
+      // Copper pour regions (slightly lighter green under solder mask)
+      ctx.fillStyle = 'rgba(16, 122, 92, 0.24)';
+      ctx.fillRect(90, 90, w - 180, h - 180);
+
+      // Signal & power copper traces (45-degree routed PCB style)
+      const drawTrace = (pts, width, color = 'rgba(52, 211, 153, 0.38)') => {
+        ctx.strokeStyle = color; ctx.lineWidth = width; ctx.lineCap = 'round'; ctx.lineJoin = 'round';
+        ctx.beginPath();
+        pts.forEach(([x, y], i) => i ? ctx.lineTo(x, y) : ctx.moveTo(x, y));
+        ctx.stroke();
+      };
+      // Thick VM power bus (golden-tinted)
+      drawTrace([[260, 1280], [260, 1080], [420, 920], [1340, 920], [1480, 780]], 16, 'rgba(250, 204, 21, 0.34)');
+      drawTrace([[360, 1280], [360, 1140], [520, 1000], [1260, 1000]], 14, 'rgba(52, 211, 153, 0.36)');
+      // 5x IR sensor traces to ESP32
+      for (let i = 0; i < 5; i++) {
+        const y0 = 420 + i * 74;
+        drawTrace([[1880, y0], [1640, y0], [1500, y0 - 40], [1080, y0 - 40]], 7);
+      }
+      // Motor PWM traces from ESP32 to TB6612
       for (let i = 0; i < 6; i++) {
-        g.beginPath();
-        g.moveTo(460, 180 + i * 38);
-        g.lineTo(590, 180 + i * 38);
-        g.lineTo(640, 210 + i * 34);
-        g.stroke();
+        const y0 = 560 + i * 52;
+        drawTrace([[960, y0], [1180, y0], [1260, y0 + 80], [1460, y0 + 80]], 8);
       }
-      // Power tracks (wider)
-      g.strokeStyle = '#2dc66d';
-      g.lineWidth = 14;
-      g.beginPath(); g.moveTo(220, 650); g.lineTo(780, 650); g.lineTo(840, 560); g.stroke();
-      g.beginPath(); g.moveTo(680, 260); g.lineTo(900, 260); g.lineTo(900, 520); g.stroke();
+      // Ultrasonic TRIG/ECHO traces
+      drawTrace([[1860, 240], [1540, 240], [1420, 360], [1040, 360]], 8, 'rgba(56, 189, 248, 0.42)');
+      drawTrace([[1860, 290], [1500, 290], [1380, 410], [1040, 410]], 8, 'rgba(56, 189, 248, 0.42)');
 
-      // Gold vias & pads
-      g.fillStyle = '#eab308';
-      const vias = [[520,180],[520,256],[520,332],[760,650],[840,560],[890,340],[890,420],[420,580]];
-      for (const [vx, vy] of vias) {
-        g.beginPath(); g.arc(vx, vy, 8, 0, Math.PI*2); g.fill();
-        g.fillStyle = '#0f172a'; g.beginPath(); g.arc(vx, vy, 3.5, 0, Math.PI*2); g.fill();
-        g.fillStyle = '#eab308';
+      // Gold ENIG pads & vias
+      const drawPad = (x, y, r = 13, hole = 6) => {
+        ctx.fillStyle = '#eab308'; ctx.beginPath(); ctx.arc(x, y, r, 0, Math.PI * 2); ctx.fill();
+        ctx.fillStyle = '#090d16'; ctx.beginPath(); ctx.arc(x, y, hole, 0, Math.PI * 2); ctx.fill();
+      };
+      // ESP32 2x15 header footprints
+      for (let i = 0; i < 15; i++) {
+        const px = 290 + i * 52;
+        drawPad(px, 470, 12, 5);
+        drawPad(px, 1030, 12, 5);
       }
+      // TB6612 2x8 header footprints
+      for (let i = 0; i < 8; i++) {
+        const px = 1280 + i * 52;
+        drawPad(px, 510, 11, 5);
+        drawPad(px, 900, 11, 5);
+      }
+      // 4x M3 Mounting Holes with gold annular rings
+      [[110, 110], [w - 110, 110], [110, h - 110], [w - 110, h - 110]].forEach(([x, y]) => {
+        ctx.fillStyle = '#facc15'; ctx.beginPath(); ctx.arc(x, y, 56, 0, Math.PI * 2); ctx.fill();
+        ctx.fillStyle = '#08121e'; ctx.beginPath(); ctx.arc(x, y, 36, 0, Math.PI * 2); ctx.fill();
+      });
 
-      // White Silkscreen border & labels
-      g.strokeStyle = 'rgba(255,255,255,0.88)';
-      g.lineWidth = 4;
-      g.strokeRect(20, 20, w - 40, h - 40);
+      // Crisp white silkscreen border & labels
+      ctx.strokeStyle = 'rgba(241, 245, 249, 0.85)';
+      ctx.lineWidth = 5;
+      ctx.strokeRect(42, 42, w - 84, h - 84);
+      ctx.setLineDash([14, 10]);
+      ctx.strokeRect(250, 420, 810, 660); // ESP32 outline
+      ctx.strokeRect(1245, 465, 435, 480); // TB6612 outline
+      ctx.setLineDash([]);
 
-      g.fillStyle = '#ffffff';
-      g.font = 'bold 28px Consolas, monospace';
-      g.fillText('HUSTROY HRC 2026 · PCB REV 2.0', 60, 74);
-      g.font = 'bold 20px Consolas, monospace';
-      g.fillText('ESP32-30P', 120, 165);
-      g.fillText('TB6612FNG', 655, 165);
-      g.fillText('STBY 10K', 610, 480);
-      g.fillText('ECHO 1K/2K', 755, 480);
-      g.fillText('VM SW', 240, 735);
-      g.fillText('C1 470uF   C2 220uF', 440, 735);
-      g.fillText('S1..S5 DO →', 830, 735);
+      ctx.fillStyle = '#f8fafc';
+      ctx.font = 'bold 54px "Segoe UI", Arial';
+      ctx.fillText('HUSTROY HRC 2026 · PCB REV 2.0', 220, 145);
+      ctx.font = 'bold 30px Consolas, monospace';
+      ctx.fillStyle = '#bae6fd';
+      ctx.fillText('ESP32 DEVKIT V1 (30P)  +  TB6612FNG  +  5x TCRT5000  +  HC-SR04P', 220, 198);
+      ctx.fillStyle = '#f8fafc';
+      ctx.font = 'bold 34px Consolas, monospace';
+      ctx.fillText('U1: DOIT ESP32 DEVKIT V1', 410, 395);
+      ctx.fillText('U2: TB6612FNG', 1320, 442);
+      ctx.fillText('J1: 5x IR DO', 1730, 390);
+      ctx.fillText('J2: US 18/26', 1730, 195);
+      ctx.fillText('PWR 2S 7.4V', 190, 1390);
+      ctx.fillText('C1 470uF   C2 470uF', 520, 1390);
+      ctx.fillText('R_DIV 1k/2k', 1290, 1390);
     });
 
-    // 2. ESP-WROOM-32 Brushed Metallic Shield Texture
-    const espShieldTex = makeCanvasTex(512, 512, (g, w, h) => {
-      const grad = g.createLinearGradient(0, 0, w, h);
-      grad.addColorStop(0, '#e2e8f0'); grad.addColorStop(0.5, '#cbd5e1'); grad.addColorStop(1, '#94a3b8');
-      g.fillStyle = grad; g.fillRect(0, 0, w, h);
-      g.strokeStyle = 'rgba(30,41,59,0.25)'; g.lineWidth = 8; g.strokeRect(18, 18, w-36, h-36);
-      g.fillStyle = '#334155';
-      g.font = 'bold 46px Consolas, monospace';
-      g.fillText('ESP-WROOM-32', 88, 220);
-      g.font = 'bold 28px Consolas, monospace';
-      g.fillText('Wi-Fi + BT · 240MHz', 95, 275);
-      g.font = '24px Consolas, monospace';
-      g.fillText('HUSTROY FW c12', 140, 330);
+    // 4b. Brushed Metal Laser-Etched ESP-WROOM-32 RF Shield
+    const espShieldTex = makeCanvasTexture(512, 512, (ctx, w, h) => {
+      const g = ctx.createLinearGradient(0, 0, w, h);
+      g.addColorStop(0, '#d8dee9'); g.addColorStop(0.5, '#cbd5e1'); g.addColorStop(1, '#aeb8c6');
+      ctx.fillStyle = g; ctx.fillRect(0, 0, w, h);
+      // Brushed metal horizontal lines
+      ctx.strokeStyle = 'rgba(255,255,255,0.16)'; ctx.lineWidth = 1;
+      for (let y = 0; y < h; y += 3) { ctx.beginPath(); ctx.moveTo(0, y); ctx.lineTo(w, y); ctx.stroke(); }
+      ctx.strokeStyle = '#64748b'; ctx.lineWidth = 8; ctx.strokeRect(18, 18, w - 36, h - 36);
+      // Espressif-style emblem + laser text
+      ctx.fillStyle = '#334155';
+      ctx.beginPath(); ctx.arc(110, 130, 42, 0, Math.PI * 2); ctx.fill();
+      ctx.fillStyle = '#cbd5e1';
+      ctx.beginPath(); ctx.arc(110, 130, 22, 0, Math.PI * 2); ctx.fill();
+      ctx.fillStyle = '#1e293b';
+      ctx.font = 'bold 42px Arial'; ctx.fillText('ESP-WROOM-32', 64, 260);
+      ctx.font = 'bold 26px Consolas, monospace'; ctx.fillStyle = '#334155';
+      ctx.fillText('Wi-Fi + BT + BLE MCU', 64, 315);
+      ctx.font = '22px Consolas, monospace';
+      ctx.fillText('DOIT ESP32 DEVKIT V1', 64, 372);
+      ctx.fillText('30-PIN · 240 MHz DUAL', 64, 418);
     });
 
-    // 3. Red TB6612FNG Silkscreen Texture
-    const tbTex = makeCanvasTex(512, 512, (g, w, h) => {
-      g.fillStyle = '#c81e1e'; g.fillRect(0, 0, w, h);
-      g.fillStyle = '#ffffff'; g.font = 'bold 34px Consolas, monospace';
-      g.fillText('TB6612FNG', 165, 86);
-      g.font = 'bold 24px Consolas, monospace';
-      g.fillText('VM  VCC GND AO1 AO2', 30, 468);
-      g.fillText('PWMA AIN1 AIN2 STBY', 30, 48);
-    });
-
-    // 4. White PVC Track Mat Texture with 18mm Black Line & Ruler Marks
-    const floorTex = makeCanvasTex(1024, 1024, (g, w, h) => {
-      g.fillStyle = '#f8fafc'; g.fillRect(0, 0, w, h);
-      // Subtle grid
-      g.strokeStyle = '#e2e8f0'; g.lineWidth = 2;
-      for (let i = 0; i < w; i += 64) {
-        g.beginPath(); g.moveTo(i,0); g.lineTo(i,h); g.stroke();
-        g.beginPath(); g.moveTo(0,i); g.lineTo(w,i); g.stroke();
-      }
-      // 18mm black line across center (mat width 360mm => 18/360 = 5% of height = 51px)
-      g.fillStyle = '#14171c';
-      g.fillRect(0, h/2 - 26, w, 52);
-    });
-
-    // =========================================================================
-    // PBR MATERIALS
-    // =========================================================================
-    const mat = {
-      floor: new THREE.MeshStandardMaterial({ map: floorTex, roughness: 0.78, metalness: 0.02 }),
-      acrylic: new THREE.MeshPhysicalMaterial({
-        color: 0xe0f2fe, roughness: 0.08, metalness: 0.02,
-        transparent: true, opacity: 0.42, clearcoat: 1.0, clearcoatRoughness: 0.06, ior: 1.49
-      }),
-      rubber: new THREE.MeshStandardMaterial({ color: 0x1a202c, roughness: 0.9, metalness: 0.04 }),
-      rim: new THREE.MeshStandardMaterial({ color: 0x94a3b8, roughness: 0.3, metalness: 0.85 }),
-      steel: new THREE.MeshStandardMaterial({ color: 0xe2e8f0, roughness: 0.22, metalness: 0.92 }),
-      espShield: new THREE.MeshStandardMaterial({ map: espShieldTex, roughness: 0.28, metalness: 0.88 }),
-      brass: new THREE.MeshStandardMaterial({ color: 0xdca520, roughness: 0.24, metalness: 0.9 }),
-      gold: new THREE.MeshStandardMaterial({ color: 0xfacc15, roughness: 0.2, metalness: 0.95 }),
-      pcbTop: new THREE.MeshStandardMaterial({ map: pcbTopTex, roughness: 0.38, metalness: 0.14 }),
-      pcbEdge: new THREE.MeshStandardMaterial({ color: 0x0f4d28, roughness: 0.55, metalness: 0.1 }),
-      espBlack: new THREE.MeshStandardMaterial({ color: 0x111827, roughness: 0.48, metalness: 0.16 }),
-      tbTop: new THREE.MeshStandardMaterial({ map: tbTex, roughness: 0.38, metalness: 0.14 }),
-      redBoard: new THREE.MeshStandardMaterial({ color: 0xb91c1c, roughness: 0.45, metalness: 0.12 }),
-      blueBoard: new THREE.MeshStandardMaterial({ color: 0x1d4ed8, roughness: 0.38, metalness: 0.14 }),
-      cyanBoard: new THREE.MeshStandardMaterial({ color: 0x0284c7, roughness: 0.36, metalness: 0.16 }),
-      trimpot: new THREE.MeshStandardMaterial({ color: 0x38bdf8, roughness: 0.42, metalness: 0.06 }),
-      ledGreenOn: new THREE.MeshStandardMaterial({ color: 0x4ade80, emissive: 0x22c55e, emissiveIntensity: 3.2, roughness: 0.15 }),
-      ledBlueOn: new THREE.MeshStandardMaterial({ color: 0x60a5fa, emissive: 0x3b82f6, emissiveIntensity: 3.4, roughness: 0.15 }),
-      ledOff: new THREE.MeshStandardMaterial({ color: 0x14532d, roughness: 0.4 }),
-      darkPlastic: new THREE.MeshStandardMaterial({ color: 0x22252b, roughness: 0.58, metalness: 0.08 }),
-      meshDark: new THREE.MeshStandardMaterial({ color: 0x283244, roughness: 0.5, metalness: 0.65 }),
-      bumpYellow: new THREE.MeshStandardMaterial({ color: 0xf59e0b, roughness: 0.46, metalness: 0.06 }),
-      obstacleYellow: new THREE.MeshStandardMaterial({ color: 0xfacc15, roughness: 0.35, metalness: 0.06 }),
-      termBlue: new THREE.MeshStandardMaterial({ color: 0x2563eb, roughness: 0.42, metalness: 0.1 }),
-      switchRed: new THREE.MeshStandardMaterial({ color: 0xef4444, roughness: 0.38, metalness: 0.1 }),
-    };
-
-    const pickables = [];
-    function addPart(parent, geo, material, partId, x=0, y=0, z=0, rx=0, ry=0, rz=0, cast=true) {
-      const m = new THREE.Mesh(geo, material);
-      m.position.set(x, y, z);
-      m.rotation.set(rx, ry, rz);
-      m.castShadow = cast;
-      m.receiveShadow = true;
-      if (partId) {
-        m.userData.partId = partId;
-        pickables.push(m);
-      }
-      parent.add(m);
-      return m;
-    }
-
-    // 1. Floor Mat (PVC)
-    const floor = new THREE.Mesh(new THREE.BoxGeometry(580, 2, 360), mat.floor);
-    floor.position.set(45, -1, 0);
-    floor.receiveShadow = true;
-    scene.add(floor);
-
-    // 2. Obstacles Group (6mm speed bump + Ø20x50mm cylinder + animated sonar rings)
-    const obsGroup = new THREE.Group();
-    scene.add(obsGroup);
-    addPart(obsGroup, new THREE.BoxGeometry(18, 6, 100), mat.bumpYellow, 'obstacles', 110, 3, 0);
-    addPart(obsGroup, new THREE.CylinderGeometry(10, 10, 50, 36), mat.obstacleYellow, 'obstacles', 180, 25, 0);
-
-    const sonarRings = [];
-    for (let k = 0; k < 3; k++) {
-      const ring = new THREE.Mesh(
-        new THREE.RingGeometry(4, 5.4, 32),
-        new THREE.MeshBasicMaterial({ color: 0x38bdf8, transparent: true, opacity: 0.6, side: THREE.DoubleSide })
-      );
-      ring.rotation.y = Math.PI / 2;
-      ring.position.set(74, 28, 0);
-      ring.userData.phase = k / 3;
-      obsGroup.add(ring);
-      sonarRings.push(ring);
-    }
-
-    // 3. Base Chassis Group (Acrylic + N20 Motors + Wheels + Caster + Battery)
-    const baseGroup = new THREE.Group();
-    scene.add(baseGroup);
-
-    // Transparent Acrylic Chassis
-    addPart(baseGroup, new THREE.BoxGeometry(148, 3, 86), mat.acrylic, 'drive', -6, 16.5, 0);
-
-    // 2x N20 Wheels Ø34mm + Metal Gearboxes
-    for (const side of [-1, 1]) {
-      const wGroup = new THREE.Group();
-      wGroup.position.set(-15, 17, side * 49);
-      addPart(wGroup, new THREE.CylinderGeometry(17, 17, 14, 40), mat.rubber, 'drive', 0, 0, 0, Math.PI/2);
-      addPart(wGroup, new THREE.CylinderGeometry(10, 10, 14.8, 28), mat.rim, 'drive', 0, 0, 0, Math.PI/2);
-      addPart(wGroup, new THREE.CylinderGeometry(2.6, 2.6, 15.8, 16), mat.brass, 'drive', 0, 0, 0, Math.PI/2);
-      for (let k = 0; k < 16; k++) {
-        const a = (k / 16) * Math.PI * 2;
-        addPart(wGroup, new THREE.BoxGeometry(2.2, 1.3, 13.6), mat.rubber, 'drive', Math.cos(a)*17, Math.sin(a)*17, 0, 0, 0, a + Math.PI/2);
-      }
-      baseGroup.add(wGroup);
-
-      // N20 Motor + Brass Gearbox
-      addPart(baseGroup, new THREE.BoxGeometry(12, 10, 22), mat.steel, 'drive', -15, 12, side * 24);
-      addPart(baseGroup, new THREE.BoxGeometry(12, 10, 9), mat.brass, 'drive', -15, 12, side * 37);
-      addPart(baseGroup, new THREE.CylinderGeometry(1.5, 1.5, 8, 12), mat.steel, 'drive', -15, 12, side * 43, Math.PI/2);
-    }
-
-    // Rear Steel Ball Caster
-    addPart(baseGroup, new THREE.CylinderGeometry(7, 7, 9, 24), mat.rim, 'drive', -68, 10.5, 0);
-    addPart(baseGroup, new THREE.SphereGeometry(5.5, 24, 24), mat.steel, 'drive', -68, 5.5, 0);
-
-    // Battery pack low near drive axle
-    addPart(baseGroup, new THREE.BoxGeometry(52, 12, 58), mat.darkPlastic, 'drive', -42, 24, 0);
-    addPart(baseGroup, new THREE.CylinderGeometry(5.6, 5.6, 48, 24), mat.cyanBoard, 'drive', -42, 24.8, -12, 0, 0, Math.PI/2);
-    addPart(baseGroup, new THREE.CylinderGeometry(5.6, 5.6, 48, 24), mat.cyanBoard, 'drive', -42, 24.8, 12, 0, 0, Math.PI/2);
-
-    // 4 Hex Brass M3 Standoffs
-    for (const sx of [-48, 32]) {
-      for (const sz of [-31, 31]) {
-        addPart(baseGroup, new THREE.CylinderGeometry(2.8, 2.8, 17, 6), mat.brass, 'pcb', sx, 26.5, sz);
-      }
-    }
-
-    // 5x Blue TCRT5000 DO Sensor Bar (gầm 9mm > gờ 6mm)
-    addPart(baseGroup, new THREE.BoxGeometry(6, 3, 76), mat.acrylic, 'sensors', 46, 16.5, 0);
-    for (let i = 0; i < 5; i++) {
-      const sz = (i - 2) * 14.8;
-      addPart(baseGroup, new THREE.BoxGeometry(31, 1.6, 13.6), mat.blueBoard, 'sensors', 56, 13.2, sz);
-      addPart(baseGroup, new THREE.BoxGeometry(10, 4.2, 6), mat.darkPlastic, 'sensors', 66, 11.1, sz);
-      addPart(baseGroup, new THREE.BoxGeometry(6.8, 4.5, 6.8), mat.trimpot, 'sensors', 54, 16.2, sz);
-      addPart(baseGroup, new THREE.CylinderGeometry(1.8, 1.8, 0.8, 14), mat.steel, 'sensors', 54, 18.6, sz);
-      addPart(baseGroup, new THREE.BoxGeometry(2.2, 1.4, 2.2), i === 2 ? mat.ledOff : mat.ledGreenOn, 'sensors', 45, 14.6, sz);
-      addPart(baseGroup, new THREE.BoxGeometry(4, 3.2, 7.5), mat.darkPlastic, 'sensors', 42, 15.2, sz);
-    }
-
-    // Ultrasonic HC-SR04P (H=28mm)
-    addPart(baseGroup, new THREE.BoxGeometry(3, 18, 22), mat.rim, 'ultrasonic', 56, 24, 0);
-    addPart(baseGroup, new THREE.BoxGeometry(2.2, 20, 45), mat.cyanBoard, 'ultrasonic', 59, 28, 0);
-    for (const sz of [-13, 13]) {
-      addPart(baseGroup, new THREE.CylinderGeometry(8, 8, 12, 32), mat.steel, 'ultrasonic', 65, 28, sz, 0, 0, Math.PI/2);
-      addPart(baseGroup, new THREE.CylinderGeometry(6.2, 6.2, 12.6, 24), mat.meshDark, 'ultrasonic', 65.2, 28, sz, 0, 0, Math.PI/2);
-    }
-
-    // 4. Custom 2-Layer PCB Layer (Explodable!)
-    const pcbGroup = new THREE.Group();
-    scene.add(pcbGroup);
-
-    // Multi-material PCB (silkscreen texture on top face index 2)
-    const pcbMats = [mat.pcbEdge, mat.pcbEdge, mat.pcbTop, mat.pcbEdge, mat.pcbEdge, mat.pcbEdge];
-    addPart(pcbGroup, new THREE.BoxGeometry(92, 1.8, 72), pcbMats, 'pcb', -8, 36, 0);
-
-    // Gold M3 corner pads & screws
-    for (const sx of [-48, 32]) {
-      for (const sz of [-31, 31]) {
-        addPart(pcbGroup, new THREE.CylinderGeometry(3.6, 3.6, 2.1, 20), mat.gold, 'pcb', sx, 36, sz);
-        addPart(pcbGroup, new THREE.CylinderGeometry(2.2, 2.2, 2.8, 16), mat.steel, 'pcb', sx, 37.6, sz);
-      }
-    }
-
-    // ESP32-WROOM-32 on female headers
-    addPart(pcbGroup, new THREE.BoxGeometry(46, 5, 2.6), mat.darkPlastic, 'esp32', -22, 39.5, -20);
-    addPart(pcbGroup, new THREE.BoxGeometry(46, 5, 2.6), mat.darkPlastic, 'esp32', -22, 39.5, 4);
-    addPart(pcbGroup, new THREE.BoxGeometry(51, 1.8, 28), mat.espBlack, 'esp32', -22, 42.8, -8);
-    // Silver ESP-WROOM-32 shield with laser-etched text
-    const shieldMats = [mat.steel, mat.steel, mat.espShield, mat.steel, mat.steel, mat.steel];
-    addPart(pcbGroup, new THREE.BoxGeometry(19, 3.2, 17), shieldMats, 'esp32', -10, 45.2, -8);
-    // USB-C port + BOOT/EN + glowing blue GPIO2 status LED
-    addPart(pcbGroup, new THREE.BoxGeometry(7, 3.4, 9), mat.steel, 'esp32', -46, 45.2, -8);
-    addPart(pcbGroup, new THREE.BoxGeometry(4, 1.8, 3), mat.steel, 'esp32', -40, 44.5, -16);
-    addPart(pcbGroup, new THREE.BoxGeometry(4, 1.8, 3), mat.steel, 'esp32', -40, 44.5, 0);
-    addPart(pcbGroup, new THREE.BoxGeometry(2.2, 1.4, 2.2), mat.ledBlueOn, 'esp32', -34, 44.2, -13);
-
-    // Red TB6612FNG Driver with silkscreen texture
-    const tbMats = [mat.redBoard, mat.redBoard, mat.tbTop, mat.redBoard, mat.redBoard, mat.redBoard];
-    addPart(pcbGroup, new THREE.BoxGeometry(22, 1.8, 22), tbMats, 'tb6612', 17, 40.5, -12);
-    addPart(pcbGroup, new THREE.BoxGeometry(7.5, 1.6, 7.5), mat.espBlack, 'tb6612', 17, 42.1, -12);
-    addPart(pcbGroup, new THREE.BoxGeometry(2.4, 4, 20), mat.darkPlastic, 'tb6612', 8, 38.5, -12);
-    addPart(pcbGroup, new THREE.BoxGeometry(2.4, 4, 20), mat.darkPlastic, 'tb6612', 26, 38.5, -12);
-
-    // 2x Electrolytic Filter Capacitors
-    for (const cx of [-2, 12]) {
-      addPart(pcbGroup, new THREE.CylinderGeometry(4.6, 4.6, 11.5, 28), mat.espBlack, 'pcb', cx, 42.6, 21);
-      addPart(pcbGroup, new THREE.CylinderGeometry(4.3, 4.3, 0.5, 28), mat.steel, 'pcb', cx, 48.5, 21);
-    }
-
-    // Red VM Slide Switch + Blue Screw Terminal
-    addPart(pcbGroup, new THREE.BoxGeometry(13, 5.5, 7), mat.switchRed, 'pcb', -24, 39.8, 23);
-    addPart(pcbGroup, new THREE.BoxGeometry(4, 3.5, 3), mat.espBlack, 'pcb', -24, 44, 23);
-    addPart(pcbGroup, new THREE.BoxGeometry(10, 8.5, 16), mat.termBlue, 'pcb', 29, 41.2, 18);
-
-    // 3D Curved Color-Coded Ribbon Cables
-    const wireColors = [0xef4444, 0xf59e0b, 0x22c55e, 0x3b82f6, 0xa855f7];
-    wireColors.forEach((col, i) => {
-      const z0 = (i - 2) * 5, z1 = (i - 2) * 14.8;
-      const curve = new THREE.CatmullRomCurve3([
-        new THREE.Vector3(37, 36.5, z0),
-        new THREE.Vector3(44, 28, (z0 + z1) * 0.5),
-        new THREE.Vector3(43, 15.5, z1),
-      ]);
-      const tube = new THREE.Mesh(
-        new THREE.TubeGeometry(curve, 20, 0.85, 10, false),
-        new THREE.MeshStandardMaterial({ color: col, roughness: 0.45 })
-      );
-      tube.castShadow = true;
-      baseGroup.add(tube);
-    });
-
-    // =========================================================================
-    // RAYCASTING CLICK-TO-INSPECT
-    // =========================================================================
-    const raycaster = new THREE.Raycaster();
-    const pointer = new THREE.Vector2();
-    let downPos = { x: 0, y: 0 };
-
-    renderer.domElement.addEventListener('pointerdown', (e) => {
-      downPos = { x: e.clientX, y: e.clientY };
-    });
-    renderer.domElement.addEventListener('pointerup', (e) => {
-      if (Math.hypot(e.clientX - downPos.x, e.clientY - downPos.y) > 5) return; // ignore drags
-      const rect = renderer.domElement.getBoundingClientRect();
-      pointer.set(
-        ((e.clientX - rect.left) / rect.width) * 2 - 1,
-        -((e.clientY - rect.top) / rect.height) * 2 + 1
-      );
-      raycaster.setFromCamera(pointer, camera);
-      const hits = raycaster.intersectObjects(pickables, false);
-      if (hits.length > 0 && hits[0].object.userData.partId) {
-        setInspector(hits[0].object.userData.partId);
-      }
-    });
-
-    // =========================================================================
-    // UI CONTROLS
-    // =========================================================================
-    const CAM_VIEWS = {
-      iso:   { pos: [162, 128, 168], target: [18, 22, 0] },
-      front: { pos: [235, 52, 0],    target: [20, 22, 0] },
-      top:   { pos: [0, 240, 0.1],   target: [5, 20, 0] },
-      side:  { pos: [28, 38, 228],   target: [38, 20, 0] },
-    };
-    let targetCamPos = null, targetLookAt = null;
-
-    document.querySelectorAll('[data-cam]').forEach(btn => {
-      btn.addEventListener('click', () => {
-        const v = CAM_VIEWS[btn.dataset.cam];
-        targetCamPos = new THREE.Vector3(...v.pos);
-        targetLookAt = new THREE.Vector3(...v.target);
-        document.querySelectorAll('[data-cam]').forEach(b => b.classList.toggle('active', b === btn));
+    // 4c. Red TB6612FNG Silkscreen
+    const tb6612Tex = makeCanvasTexture(512, 512, (ctx, w, h) => {
+      ctx.fillStyle = '#b91c1c'; ctx.fillRect(0, 0, w, h);
+      ctx.strokeStyle = '#fca5a5'; ctx.lineWidth = 6; ctx.strokeRect(18, 18, w - 36, h - 36);
+      ctx.fillStyle = '#fef2f2'; ctx.font = 'bold 44px Arial';
+      ctx.fillText('TB6612FNG', 120, 96);
+      ctx.font = 'bold 24px Consolas, monospace';
+      ['VM', 'VCC', 'GND', 'AO1', 'AO2', 'BO2', 'BO1', 'GND'].forEach((lbl, i) => {
+        ctx.fillText(lbl, 34, 152 + i * 44);
+      });
+      ['PWMA', 'AIN2', 'AIN1', 'STBY', 'BIN1', 'BIN2', 'PWMB', 'GND'].forEach((lbl, i) => {
+        ctx.fillText(lbl, 405, 152 + i * 44);
       });
     });
 
+    // 4d. Ultrasonic Transducer Metallic Mesh Texture
+    const meshTex = makeCanvasTexture(256, 256, (ctx, w, h) => {
+      ctx.fillStyle = '#1e293b'; ctx.fillRect(0, 0, w, h);
+      ctx.strokeStyle = '#cbd5e1'; ctx.lineWidth = 4;
+      for (let x = -w; x < w * 2; x += 18) {
+        ctx.beginPath(); ctx.moveTo(x, 0); ctx.lineTo(x + h, h); ctx.stroke();
+        ctx.beginPath(); ctx.moveTo(x, 0); ctx.lineTo(x - h, h); ctx.stroke();
+      }
+      ctx.strokeStyle = '#94a3b8'; ctx.lineWidth = 14;
+      ctx.beginPath(); ctx.arc(w / 2, h / 2, w / 2 - 8, 0, Math.PI * 2); ctx.stroke();
+    });
+
+    // 4e. White PVC Mat + 18mm Black Line Texture
+    const pvcTex = makeCanvasTexture(1024, 512, (ctx, w, h) => {
+      ctx.fillStyle = '#f8fafc'; ctx.fillRect(0, 0, w, h);
+      // Subtle matte PVC grain
+      ctx.fillStyle = 'rgba(148,163,184,0.06)';
+      for (let i = 0; i < 600; i++) {
+        ctx.fillRect((i * 73) % w, (i * 137) % h, 4, 2);
+      }
+      // 18mm black line across center (mat width = 280mm -> 18/280 * 512 = 33px)
+      ctx.fillStyle = '#0f172a';
+      ctx.fillRect(0, h / 2 - 17, w, 34);
+      // Subtle edge borders
+      ctx.fillStyle = '#cbd5e1';
+      ctx.fillRect(0, 0, w, 6);
+      ctx.fillRect(0, h - 6, w, 6);
+    });
+
+    // =========================================================================
+    // 5. STUDIO FLOOR & HRC 2026 TRACK GROUP
+    // =========================================================================
+    const floorMat = new THREE.MeshStandardMaterial({
+      color: 0x0b1222, roughness: 0.72, metalness: 0.12
+    });
+    const studioFloor = new THREE.Mesh(new THREE.CircleGeometry(460, 72), floorMat);
+    studioFloor.rotation.x = -Math.PI / 2;
+    studioFloor.position.y = -0.35;
+    studioFloor.receiveShadow = true;
+    scene.add(studioFloor);
+
+    const gridHelper = new THREE.GridHelper(640, 32, 0x1e3a5f, 0x132038);
+    gridHelper.position.y = -0.2;
+    scene.add(gridHelper);
+
+    const trackGroup = new THREE.Group();
+    scene.add(trackGroup);
+
+    const pvcMat = new THREE.MeshStandardMaterial({ map: pvcTex, roughness: 0.88, metalness: 0.02 });
+    const pvcStrip = new THREE.Mesh(new THREE.BoxGeometry(520, 0.7, 260), pvcMat);
+    pvcStrip.position.set(55, 0.0, 0);
+    pvcStrip.receiveShadow = true;
+    pvcStrip.userData.partKey = 'track';
+    trackGroup.add(pvcStrip);
+
+    // Speed Bump 100 x 18 x 6 mm
+    const bumpGroup = new THREE.Group();
+    bumpGroup.position.set(122, 0.35, 0);
+    const bumpBody = new THREE.Mesh(
+      new THREE.BoxGeometry(18, 6, 100),
+      new THREE.MeshStandardMaterial({ color: 0xf59e0b, roughness: 0.42, metalness: 0.05 })
+    );
+    bumpBody.position.y = 3;
+    bumpBody.castShadow = true; bumpBody.receiveShadow = true;
+    bumpBody.userData.partKey = 'track';
+    bumpGroup.add(bumpBody);
+    // Hazard black stripes on speed bump
+    const stripeMat = new THREE.MeshStandardMaterial({ color: 0x0f172a, roughness: 0.6 });
+    for (let z = -36; z <= 36; z += 18) {
+      const s = new THREE.Mesh(new THREE.BoxGeometry(18.3, 6.2, 7), stripeMat);
+      s.position.set(0, 3, z);
+      s.userData.partKey = 'track';
+      bumpGroup.add(s);
+    }
+    trackGroup.add(bumpGroup);
+
+    // Obstacle Cylinder Ø20 x 50 mm (3D-printed yellow PLA)
+    const obstacle = new THREE.Mesh(
+      new THREE.CylinderGeometry(10, 10, 50, 36),
+      new THREE.MeshPhysicalMaterial({ color: 0xfacc15, roughness: 0.34, metalness: 0.02, clearcoat: 0.35 })
+    );
+    obstacle.position.set(174, 25.35, 0);
+    obstacle.castShadow = true; obstacle.receiveShadow = true;
+    obstacle.userData.partKey = 'track';
+    trackGroup.add(obstacle);
+
+    // =========================================================================
+    // 6. ROBOT ASSEMBLY (STRUCTURED FOR 4-STAGE EXPLODED VIEW & X-RAY)
+    // =========================================================================
+    // Helper: tag every mesh in a part group for raycast picking & shadows
+    function tagPart(group, key, { shell = false, stage = 0, explode = [0, 0, 0] } = {}) {
+      group.userData = { partKey: key, shell, stage, explode };
+      group.traverse((o) => {
+        if (o.isMesh) {
+          o.userData.partKey = key;
+          o.castShadow = true;
+          o.receiveShadow = true;
+        }
+      });
+    }
+
+    const robotRoot = new THREE.Group();
+    scene.add(robotRoot);
+
+    // ---- PART A: CHASSIS (Mica 3mm + 4 Brass M3 Standoffs + Rear Ball Caster) ----
+    const chassisPart = new THREE.Group();
+    // Rounded-corner mica plate via ExtrudeGeometry
+    const micaShape = new THREE.Shape();
+    const cw = 132, cd = 86, cr = 10;
+    micaShape.moveTo(-cw / 2 + cr, -cd / 2);
+    micaShape.lineTo(cw / 2 - cr, -cd / 2);
+    micaShape.quadraticCurveTo(cw / 2, -cd / 2, cw / 2, -cd / 2 + cr);
+    micaShape.lineTo(cw / 2, cd / 2 - cr);
+    micaShape.quadraticCurveTo(cw / 2, cd / 2, cw / 2 - cr, cd / 2);
+    micaShape.lineTo(-cw / 2 + cr, cd / 2);
+    micaShape.quadraticCurveTo(-cw / 2, cd / 2, -cw / 2, cd / 2 - cr);
+    micaShape.lineTo(-cw / 2, -cd / 2 + cr);
+    micaShape.quadraticCurveTo(-cw / 2, -cd / 2, -cw / 2 + cr, -cd / 2);
+    const micaGeo = new THREE.ExtrudeGeometry(micaShape, {
+      depth: 3, bevelEnabled: true, bevelThickness: 0.4, bevelSize: 0.4, bevelSegments: 2
+    });
+    micaGeo.rotateX(Math.PI / 2);
+    const micaMat = new THREE.MeshPhysicalMaterial({
+      color: 0xe0f2fe, roughness: 0.14, metalness: 0.02,
+      transmission: 0.62, thickness: 3.5, ior: 1.49,
+      transparent: true, opacity: 0.76
+    });
+    const micaPlate = new THREE.Mesh(micaGeo, micaMat);
+    micaPlate.position.set(0, 21.5, 0);
+    chassisPart.add(micaPlate);
+
+    // 4 Hex Brass M3 Standoffs (height 25 mm, from y=21.5 to y=46.5 -> fits 2S 18650 pack in middle bay!)
+    const brassMat = new THREE.MeshStandardMaterial({ color: 0xeab308, roughness: 0.28, metalness: 0.88 });
+    const standoffGeo = new THREE.CylinderGeometry(2.8, 2.8, 25, 6);
+    const nutGeo = new THREE.CylinderGeometry(3.4, 3.4, 2.2, 6);
+    [[-38, -28], [38, -28], [-38, 28], [38, 28]].forEach(([x, z]) => {
+      const s = new THREE.Mesh(standoffGeo, brassMat);
+      s.position.set(x, 34.0, z);
+      chassisPart.add(s);
+      const nut = new THREE.Mesh(nutGeo, new THREE.MeshStandardMaterial({ color: 0xd1d5db, roughness: 0.25, metalness: 0.9 }));
+      nut.position.set(x, 17.5, z);
+      chassisPart.add(nut);
+    });
+
+    // Rear Ball Caster (Ø12 mm chrome steel ball + dark housing)
+    const casterHousing = new THREE.Mesh(
+      new THREE.CylinderGeometry(7.5, 8.5, 11, 20),
+      new THREE.MeshStandardMaterial({ color: 0x334155, roughness: 0.45, metalness: 0.35 })
+    );
+    casterHousing.position.set(-54, 13.5, 0);
+    chassisPart.add(casterHousing);
+    const casterBall = new THREE.Mesh(
+      new THREE.SphereGeometry(6.2, 24, 24),
+      new THREE.MeshStandardMaterial({ color: 0xf8fafc, roughness: 0.08, metalness: 0.96 })
+    );
+    casterBall.position.set(-54, 6.4, 0);
+    chassisPart.add(casterBall);
+
+    tagPart(chassisPart, 'chassis', { shell: true, stage: 2, explode: [0, -8, 0] });
+    robotRoot.add(chassisPart);
+
+    // ---- PART B: 2S LI-ION 18650 BATTERY PACK (MIDDLE BAY ON TOP OF MICA, CLEARS 6mm BUMP!) ----
+    const batteryPart = new THREE.Group();
+    const cellMat = new THREE.MeshPhysicalMaterial({ color: 0x2563eb, roughness: 0.32, metalness: 0.1, clearcoat: 0.5 });
+    const capMat = new THREE.MeshStandardMaterial({ color: 0xd1d5db, roughness: 0.25, metalness: 0.88 });
+    const holderMat = new THREE.MeshStandardMaterial({ color: 0x0f172a, roughness: 0.72, metalness: 0.05 });
+    // Holder base resting on top of mica (y = 21.5 -> 24.0)
+    const holderBase = new THREE.Mesh(new THREE.BoxGeometry(70, 2.5, 40), holderMat);
+    holderBase.position.set(-14, 22.75, 0);
+    batteryPart.add(holderBase);
+    // Holder side & end retaining walls
+    [-19.2, 19.2].forEach((z) => {
+      const wall = new THREE.Mesh(new THREE.BoxGeometry(70, 11, 1.6), holderMat);
+      wall.position.set(-14, 28.5, z);
+      batteryPart.add(wall);
+    });
+    [-48.2, 20.2].forEach((x) => {
+      const endW = new THREE.Mesh(new THREE.BoxGeometry(1.8, 16, 40), holderMat);
+      endW.position.set(x, 31.0, 0);
+      batteryPart.add(endW);
+    });
+    // 2x 18650 Li-ion cells (Ø17.6 mm, y = 24.0..41.6 mm -> 4.9 mm air gap below PCB!)
+    [-9.6, 9.6].forEach((z) => {
+      const cell = new THREE.Mesh(new THREE.CylinderGeometry(8.8, 8.8, 65, 24), cellMat);
+      cell.rotation.z = Math.PI / 2;
+      cell.position.set(-14, 32.8, z);
+      batteryPart.add(cell);
+      [-32.8, 32.8].forEach((x) => {
+        const cap = new THREE.Mesh(new THREE.CylinderGeometry(5.5, 5.5, 1.2, 16), capMat);
+        cap.rotation.z = Math.PI / 2;
+        cap.position.set(-14 + x, 32.8, z);
+        batteryPart.add(cap);
+      });
+    });
+    tagPart(batteryPart, 'battery', { stage: 2, explode: [-48, 8, 0] });
+    robotRoot.add(batteryPart);
+
+    // ---- PART C & D: LEFT & RIGHT N20 MOTORS + TREADED WHEELS (SLIDE OUT ALONG ±Z) ----
+    function buildMotorWheelUnit(side) { // side = -1 (Left) or +1 (Right)
+      const g = new THREE.Group();
+      const s = side;
+      const steelMat = new THREE.MeshStandardMaterial({ color: 0xd4dae3, roughness: 0.26, metalness: 0.92 });
+      const gearBrass = new THREE.MeshStandardMaterial({ color: 0xf59e0b, roughness: 0.3, metalness: 0.86 });
+      const darkPlastic = new THREE.MeshStandardMaterial({ color: 0x111827, roughness: 0.65, metalness: 0.05 });
+
+      // N20 Motor Silver Can
+      const can = new THREE.Mesh(new THREE.CylinderGeometry(6, 6, 15, 20), steelMat);
+      can.rotation.x = Math.PI / 2;
+      can.position.set(16, 18.2, s * 17);
+      g.add(can);
+      // Black End Cap
+      const endCap = new THREE.Mesh(new THREE.CylinderGeometry(5.8, 5.8, 2.5, 20), darkPlastic);
+      endCap.rotation.x = Math.PI / 2;
+      endCap.position.set(16, 18.2, s * 8.5);
+      g.add(endCap);
+      // Golden Brass Gearbox (10 x 12 x 9 mm)
+      const gearbox = new THREE.Mesh(new THREE.BoxGeometry(12, 10, 10), gearBrass);
+      gearbox.position.set(16, 18.2, s * 29.5);
+      g.add(gearbox);
+      // Aluminum L-bracket
+      const bracket = new THREE.Mesh(new THREE.BoxGeometry(16, 14, 2.5), steelMat);
+      bracket.position.set(16, 18.5, s * 35.5);
+      g.add(bracket);
+      // Steel Output Shaft
+      const shaft = new THREE.Mesh(new THREE.CylinderGeometry(1.6, 1.6, 12, 12), steelMat);
+      shaft.rotation.x = Math.PI / 2;
+      shaft.position.set(16, 18.2, s * 40);
+      g.add(shaft);
+
+      // Sculpted Rubber Wheel (Ø36 mm, width 14 mm) via LatheGeometry
+      const wheelZ = s * 46;
+      const tireMat = new THREE.MeshStandardMaterial({ color: 0x111827, roughness: 0.86, metalness: 0.04 });
+      const tirePts = [
+        new THREE.Vector2(12.2, -7), new THREE.Vector2(17.5, -7),
+        new THREE.Vector2(18.2, -5.5), new THREE.Vector2(18.2, 5.5),
+        new THREE.Vector2(17.5, 7), new THREE.Vector2(12.2, 7)
+      ];
+      const tireGeo = new THREE.LatheGeometry(tirePts, 40);
+      tireGeo.rotateX(Math.PI / 2);
+      const tire = new THREE.Mesh(tireGeo, tireMat);
+      tire.position.set(16, 18.2, wheelZ);
+      g.add(tire);
+
+      // 24 Instanced Tread Ribs around tire circumference
+      const treadGeo = new THREE.BoxGeometry(1.8, 1.1, 12.6);
+      const treads = new THREE.InstancedMesh(treadGeo, tireMat, 24);
+      const dummy = new THREE.Object3D();
+      for (let i = 0; i < 24; i++) {
+        const a = (i / 24) * Math.PI * 2;
+        dummy.position.set(16 + Math.cos(a) * 18.2, 18.2 + Math.sin(a) * 18.2, wheelZ);
+        dummy.rotation.set(0, 0, a + Math.PI / 2);
+        dummy.updateMatrix();
+        treads.setMatrixAt(i, dummy.matrix);
+      }
+      treads.instanceMatrix.needsUpdate = true;
+      g.add(treads);
+
+      // Sculpted Yellow-Gold Rim + Spokes
+      const rimMat = new THREE.MeshPhysicalMaterial({ color: 0xfbbf24, roughness: 0.34, metalness: 0.25, clearcoat: 0.5 });
+      const rim = new THREE.Mesh(new THREE.CylinderGeometry(12.3, 12.3, 12.4, 28), rimMat);
+      rim.rotation.x = Math.PI / 2;
+      rim.position.set(16, 18.2, wheelZ);
+      g.add(rim);
+      const hubCap = new THREE.Mesh(new THREE.CylinderGeometry(4.2, 4.2, 14.2, 16), steelMat);
+      hubCap.rotation.x = Math.PI / 2;
+      hubCap.position.set(16, 18.2, wheelZ);
+      g.add(hubCap);
+
+      tagPart(g, 'motors', { stage: 2, explode: [0, 0, s * 34] });
+      return g;
+    }
+    const leftMotorPart = buildMotorWheelUnit(-1);
+    const rightMotorPart = buildMotorWheelUnit(1);
+    robotRoot.add(leftMotorPart, rightMotorPart);
+
+    // ---- PART E: 5x TCRT5000 DIGITAL IR BAR (H = 9 mm, SLIDES FORWARD +X) ----
+    const sensorPart = new THREE.Group();
+    const sensorBar = new THREE.Mesh(
+      new THREE.BoxGeometry(16, 2.6, 98),
+      new THREE.MeshStandardMaterial({ color: 0x0f172a, roughness: 0.5, metalness: 0.25 })
+    );
+    sensorBar.position.set(74, 13.5, 0);
+    sensorPart.add(sensorBar);
+
+    // Mounting arms connecting bar to chassis
+    [-32, 32].forEach((z) => {
+      const arm = new THREE.Mesh(
+        new THREE.BoxGeometry(18, 2.5, 6),
+        new THREE.MeshStandardMaterial({ color: 0x334155, roughness: 0.45, metalness: 0.4 })
+      );
+      arm.position.set(65, 16.5, z);
+      arm.rotation.z = -0.32;
+      sensorPart.add(arm);
+    });
+
+    const tcrtPcbMat = new THREE.MeshPhysicalMaterial({ color: 0x1d4ed8, roughness: 0.32, metalness: 0.08, clearcoat: 0.6 });
+    const ledGlowMat = new THREE.MeshStandardMaterial({
+      color: 0x22c55e, emissive: 0x22c55e, emissiveIntensity: 2.2, roughness: 0.2
+    });
+    const potMat = new THREE.MeshStandardMaterial({ color: 0x38bdf8, roughness: 0.4 });
+    const irTxMat = new THREE.MeshStandardMaterial({ color: 0x090d16, roughness: 0.25 });
+    const irRxMat = new THREE.MeshPhysicalMaterial({ color: 0x1e3a8a, roughness: 0.12, transmission: 0.5, transparent: true, opacity: 0.85 });
+
+    [-36, -18, 0, 18, 36].forEach((z) => {
+      const mod = new THREE.Mesh(new THREE.BoxGeometry(20, 1.6, 13), tcrtPcbMat);
+      mod.position.set(74, 11.4, z);
+      sensorPart.add(mod);
+      // Blue Trimmer Potentiometer
+      const pot = new THREE.Mesh(new THREE.BoxGeometry(6.5, 4.5, 6.5), potMat);
+      pot.position.set(70, 14.5, z);
+      sensorPart.add(pot);
+      // Glowing Green Status LED
+      const led = new THREE.Mesh(new THREE.SphereGeometry(1.4, 12, 12), ledGlowMat);
+      led.position.set(66, 12.8, z + 3.5);
+      sensorPart.add(led);
+      // Downward TCRT5000 Dual IR Diodes (bottom at y = 9.0 mm -> clears 6 mm bump!)
+      const housing = new THREE.Mesh(new THREE.BoxGeometry(6, 3.2, 9.5), irTxMat);
+      housing.position.set(81, 9.8, z);
+      sensorPart.add(housing);
+      const rx = new THREE.Mesh(new THREE.CylinderGeometry(1.3, 1.3, 1.8, 12), irRxMat);
+      rx.position.set(81, 9.0, z + 2.2);
+      sensorPart.add(rx);
+      // Illustrative 940nm self-emitted IR cone hitting the track inside the dark shroud
+      const irBeam = new THREE.Mesh(
+        new THREE.ConeGeometry(4.2, 8.2, 16, 1, true),
+        new THREE.MeshBasicMaterial({
+          color: 0xa855f7, transparent: true, opacity: 0.22, side: THREE.DoubleSide, depthWrite: false
+        })
+      );
+      irBeam.position.set(81, 4.6, z);
+      sensorPart.add(irBeam);
+    });
+    tagPart(sensorPart, 'sensors', { stage: 2, explode: [42, -2, 0] });
+    robotRoot.add(sensorPart);
+
+    // ---- PART E2: 2-TIER MATTE-BLACK SUNLIGHT SHROUD / LIGHT SKIRT (STAGE 0, SHELL FOR X-RAY) ----
+    const shroudPart = new THREE.Group();
+    const shroudHardMat = new THREE.MeshStandardMaterial({
+      color: 0x111827, roughness: 0.94, metalness: 0.04
+    });
+    const fringeMat = new THREE.MeshStandardMaterial({
+      color: 0x1f2937, roughness: 0.96, metalness: 0.02
+    });
+    const sx = 74, sw = 26, sl = 102, wallT = 2.0;
+    // Hard matte-black shroud walls (y = 8.5 -> 17.5 mm, clears 6 mm speed bump cleanly!)
+    const frontWall = new THREE.Mesh(new THREE.BoxGeometry(wallT, 9.0, sl), shroudHardMat);
+    frontWall.position.set(sx + sw / 2, 13.0, 0);
+    const backWall = new THREE.Mesh(new THREE.BoxGeometry(wallT, 9.0, sl), shroudHardMat);
+    backWall.position.set(sx - sw / 2, 13.0, 0);
+    const leftWall = new THREE.Mesh(new THREE.BoxGeometry(sw + wallT, 9.0, wallT), shroudHardMat);
+    leftWall.position.set(sx, 13.0, -sl / 2);
+    const rightWall = new THREE.Mesh(new THREE.BoxGeometry(sw + wallT, 9.0, wallT), shroudHardMat);
+    rightWall.position.set(sx, 13.0, sl / 2);
+    // Top hood lip (leaves subtle slots so 5 green LEDs stay visible)
+    const topLipFront = new THREE.Mesh(new THREE.BoxGeometry(10, 1.6, sl), shroudHardMat);
+    topLipFront.position.set(sx + 8, 17.2, 0);
+    shroudPart.add(frontWall, backWall, leftWall, rightWall, topLipFront);
+
+    // 4 Internal matte-black baffle dividers between the 5 TCRT5000 modules (prevents crosstalk)
+    [-27, -9, 9, 27].forEach((z) => {
+      const baffle = new THREE.Mesh(new THREE.BoxGeometry(sw - 2, 7.5, 1.2), shroudHardMat);
+      baffle.position.set(sx, 12.2, z);
+      shroudPart.add(baffle);
+    });
+
+    // Soft flexible comb-slit rubber/felt skirt fringe (y = 2.5 -> 8.5 mm, flexes over 6 mm bump!)
+    const tabGeo = new THREE.BoxGeometry(1.1, 6.0, 5.2);
+    for (let z = -47; z <= 47; z += 6.2) {
+      const ft = new THREE.Mesh(tabGeo, fringeMat);
+      ft.position.set(sx + sw / 2, 5.5, z);
+      const bt = new THREE.Mesh(tabGeo, fringeMat);
+      bt.position.set(sx - sw / 2, 5.5, z);
+      shroudPart.add(ft, bt);
+    }
+    const sideTabGeo = new THREE.BoxGeometry(5.2, 6.0, 1.1);
+    for (let x = sx - 10; x <= sx + 10; x += 6.2) {
+      const lt = new THREE.Mesh(sideTabGeo, fringeMat);
+      lt.position.set(x, 5.5, -sl / 2);
+      const rt = new THREE.Mesh(sideTabGeo, fringeMat);
+      rt.position.set(x, 5.5, sl / 2);
+      shroudPart.add(lt, rt);
+    }
+
+    tagPart(shroudPart, 'shroud', { shell: true, stage: 0, explode: [68, -4, 0] });
+    robotRoot.add(shroudPart);
+
+    // ---- PART F: MAIN CUSTOM 2-LAYER PCB (92 x 72 mm, ON 25mm STANDOFFS, STAGE 1) ----
+    const pcbPart = new THREE.Group();
+    const pcbEdgeMat = new THREE.MeshStandardMaterial({ color: 0x064e3b, roughness: 0.48, metalness: 0.1 });
+    const pcbTopMat = new THREE.MeshPhysicalMaterial({
+      map: pcbTopTex, roughness: 0.28, metalness: 0.14, clearcoat: 0.72, clearcoatRoughness: 0.18
+    });
+    const pcbMesh = new THREE.Mesh(
+      new THREE.BoxGeometry(92, 2.0, 72),
+      [pcbEdgeMat, pcbEdgeMat, pcbTopMat, pcbEdgeMat, pcbEdgeMat, pcbEdgeMat]
+    );
+    pcbMesh.position.set(0, 47.5, 0);
+    pcbPart.add(pcbMesh);
+
+    // 2x 470uF 16V Electrolytic Capacitors (with silver cross-vent top!)
+    const capBodyMat = new THREE.MeshPhysicalMaterial({ color: 0x0f172a, roughness: 0.34, clearcoat: 0.4 });
+    const capTopMat = new THREE.MeshStandardMaterial({ color: 0xe2e8f0, roughness: 0.2, metalness: 0.92 });
+    [-18, -6].forEach((x) => {
+      const body = new THREE.Mesh(new THREE.CylinderGeometry(4.2, 4.2, 11, 20), capBodyMat);
+      body.position.set(x, 54.0, 26);
+      pcbPart.add(body);
+      const top = new THREE.Mesh(new THREE.CylinderGeometry(4.0, 4.0, 0.8, 20), capTopMat);
+      top.position.set(x, 59.6, 26);
+      pcbPart.add(top);
+    });
+
+    // Blue 2-Pin Screw Terminal Block (PWR 2S 7.4V)
+    const term = new THREE.Mesh(
+      new THREE.BoxGeometry(10, 9.5, 11),
+      new THREE.MeshStandardMaterial({ color: 0x0284c7, roughness: 0.38 })
+    );
+    term.position.set(-34, 53.2, 24);
+    pcbPart.add(term);
+
+    // Slide Power Switch
+    const swBase = new THREE.Mesh(
+      new THREE.BoxGeometry(11, 4.5, 5.5),
+      new THREE.MeshStandardMaterial({ color: 0x1e293b, roughness: 0.5 })
+    );
+    swBase.position.set(-34, 50.7, -25);
+    pcbPart.add(swBase);
+    const swKnob = new THREE.Mesh(
+      new THREE.BoxGeometry(3.2, 3.8, 3.2),
+      new THREE.MeshStandardMaterial({ color: 0xef4444, roughness: 0.4 })
+    );
+    swKnob.position.set(-32, 54.4, -25);
+    pcbPart.add(swKnob);
+
+    // Female Pin Header Sockets on PCB (for ESP32 & TB6612)
+    const headerMat = new THREE.MeshStandardMaterial({ color: 0x090d16, roughness: 0.6 });
+    [-13.5, 13.5].forEach((z) => {
+      const h = new THREE.Mesh(new THREE.BoxGeometry(44, 7.5, 2.8), headerMat);
+      h.position.set(-14, 52.2, z);
+      pcbPart.add(h);
+    });
+    [-9.5, 9.5].forEach((z) => {
+      const h = new THREE.Mesh(new THREE.BoxGeometry(22, 6.5, 2.6), headerMat);
+      h.position.set(22, 51.7, z);
+      pcbPart.add(h);
+    });
+
+    // 4 M3 Chrome Screw Heads on PCB Corners
+    const screwMat = new THREE.MeshStandardMaterial({ color: 0xe2e8f0, roughness: 0.2, metalness: 0.94 });
+    [[-38, -28], [38, -28], [-38, 28], [38, 28]].forEach(([x, z]) => {
+      const head = new THREE.Mesh(new THREE.CylinderGeometry(2.8, 2.8, 2.0, 16), screwMat);
+      head.position.set(x, 49.5, z);
+      pcbPart.add(head);
+    });
+
+    tagPart(pcbPart, 'pcb', { shell: true, stage: 1, explode: [0, 34, 0] });
+    robotRoot.add(pcbPart);
+
+    // ---- PART G: DOIT ESP32 DEVKIT V1 (30-PIN, MICRO-USB, CP2102 — STAGE 0) ----
+    const espPart = new THREE.Group();
+    const espPcb = new THREE.Mesh(
+      new THREE.BoxGeometry(51.5, 1.8, 28),
+      new THREE.MeshPhysicalMaterial({ color: 0x0f172a, roughness: 0.38, clearcoat: 0.4 })
+    );
+    espPcb.position.set(-14, 57.2, 0);
+    espPart.add(espPcb);
+
+    // Brushed Metal Laser-Etched ESP-WROOM-32 RF Shield
+    const shieldMat = new THREE.MeshStandardMaterial({ map: espShieldTex, roughness: 0.28, metalness: 0.82 });
+    const shieldSide = new THREE.MeshStandardMaterial({ color: 0xcbd5e1, roughness: 0.26, metalness: 0.88 });
+    const shield = new THREE.Mesh(
+      new THREE.BoxGeometry(19, 3.2, 18),
+      [shieldSide, shieldSide, shieldMat, shieldSide, shieldSide, shieldSide]
+    );
+    shield.position.set(-2, 59.7, 0);
+    espPart.add(shield);
+
+    // Golden Wi-Fi Meander Antenna Trace on front edge (+X)
+    const antMat = new THREE.MeshStandardMaterial({ color: 0xfacc15, roughness: 0.25, metalness: 0.9 });
+    for (let i = 0; i < 4; i++) {
+      const seg = new THREE.Mesh(new THREE.BoxGeometry(5.5, 0.3, 1.1), antMat);
+      seg.position.set(9.4, 58.25, -6 + i * 4);
+      espPart.add(seg);
+    }
+
+    // Compact Silver Micro-USB Port facing rear (-X) (signature of DOIT ESP32 DEVKIT V1)
+    const microUsb = new THREE.Mesh(
+      new THREE.BoxGeometry(5.6, 2.6, 7.6),
+      new THREE.MeshStandardMaterial({ color: 0xe2e8f0, roughness: 0.22, metalness: 0.94 })
+    );
+    microUsb.position.set(-38.2, 59.4, 0);
+    espPart.add(microUsb);
+
+    // CP2102 USB-UART QFN-28 IC & AMS1117-3.3 Regulator
+    const icDarkMat = new THREE.MeshStandardMaterial({ color: 0x111827, roughness: 0.45 });
+    const cp2102 = new THREE.Mesh(new THREE.BoxGeometry(5.2, 1.0, 5.2), icDarkMat);
+    cp2102.position.set(-26, 58.6, 0);
+    espPart.add(cp2102);
+    const ams1117 = new THREE.Mesh(new THREE.BoxGeometry(4.5, 1.6, 6.2), icDarkMat);
+    ams1117.position.set(-20, 58.9, 6.5);
+    espPart.add(ams1117);
+
+    // Tactile EN & BOOT buttons flanking Micro-USB + Red PWR LED + Blue GPIO2 LED
+    [-7.5, 7.5].forEach((z) => {
+      const btn = new THREE.Mesh(new THREE.BoxGeometry(3.4, 2.2, 3.4), shieldSide);
+      btn.position.set(-34, 59.2, z);
+      espPart.add(btn);
+    });
+    const espLedBlue = new THREE.Mesh(
+      new THREE.SphereGeometry(1.1, 12, 12),
+      new THREE.MeshStandardMaterial({ color: 0x38bdf8, emissive: 0x38bdf8, emissiveIntensity: 2.6 })
+    );
+    espLedBlue.position.set(-29, 58.7, -6.5);
+    espPart.add(espLedBlue);
+    const espLedRed = new THREE.Mesh(
+      new THREE.SphereGeometry(1.0, 12, 12),
+      new THREE.MeshStandardMaterial({ color: 0xef4444, emissive: 0xef4444, emissiveIntensity: 2.4 })
+    );
+    espLedRed.position.set(-29, 58.7, 6.5);
+    espPart.add(espLedRed);
+
+    // 30 Gold Pin Headers underneath ESP32
+    const pinGeo = new THREE.CylinderGeometry(0.45, 0.45, 5.5, 6);
+    const pinsMesh = new THREE.InstancedMesh(pinGeo, antMat, 30);
+    const pd = new THREE.Object3D();
+    let idx = 0;
+    for (let row = 0; row < 2; row++) {
+      for (let i = 0; i < 15; i++) {
+        pd.position.set(-33 + i * 2.8, 54.4, row === 0 ? -12.5 : 12.5);
+        pd.updateMatrix();
+        pinsMesh.setMatrixAt(idx++, pd.matrix);
+      }
+    }
+    pinsMesh.instanceMatrix.needsUpdate = true;
+    espPart.add(pinsMesh);
+
+    tagPart(espPart, 'esp32', { stage: 0, explode: [-14, 70, 0] });
+    robotRoot.add(espPart);
+
+    // ---- PART H: RED TB6612FNG DRIVER MODULE (STAGE 0 — LIFTS OFF FIRST) ----
+    const tbPart = new THREE.Group();
+    const tbTop = new THREE.MeshPhysicalMaterial({ map: tb6612Tex, roughness: 0.32, clearcoat: 0.55 });
+    const tbSide = new THREE.MeshStandardMaterial({ color: 0x991b1b, roughness: 0.45 });
+    const tbBoard = new THREE.Mesh(
+      new THREE.BoxGeometry(22, 1.8, 22),
+      [tbSide, tbSide, tbTop, tbSide, tbSide, tbSide]
+    );
+    tbBoard.position.set(22, 56.0, 0);
+    tbPart.add(tbBoard);
+    const tbIc = new THREE.Mesh(
+      new THREE.BoxGeometry(7.2, 1.6, 7.2),
+      new THREE.MeshStandardMaterial({ color: 0x090d16, roughness: 0.45 })
+    );
+    tbIc.position.set(22, 57.6, 0);
+    tbPart.add(tbIc);
+    tagPart(tbPart, 'tb6612', { stage: 0, explode: [18, 64, 0] });
+    robotRoot.add(tbPart);
+
+    // ---- PART I: HC-SR04P ULTRASONIC + 3D-PRINTED BRACKET (H = 28 mm, STAGE 0) ----
+    const ultraPart = new THREE.Group();
+    // 3D-printed dark-grey bracket mounted to front of chassis/PCB
+    const bracketMat = new THREE.MeshStandardMaterial({ color: 0x334155, roughness: 0.58, metalness: 0.12 });
+    const brkBase = new THREE.Mesh(new THREE.BoxGeometry(14, 3, 28), bracketMat);
+    brkBase.position.set(62, 22.5, 0);
+    ultraPart.add(brkBase);
+    const brkVert = new THREE.Mesh(new THREE.BoxGeometry(3.2, 15, 28), bracketMat);
+    brkVert.position.set(68, 28.5, 0);
+    ultraPart.add(brkVert);
+
+    // Blue HC-SR04P PCB (45 x 20 mm facing +X)
+    const usPcb = new THREE.Mesh(
+      new THREE.BoxGeometry(2.2, 20, 45),
+      new THREE.MeshPhysicalMaterial({ color: 0x1d4ed8, roughness: 0.32, clearcoat: 0.5 })
+    );
+    usPcb.position.set(71, 28.5, 0);
+    ultraPart.add(usPcb);
+
+    // 4.000 MHz Silver Crystal Oscillator
+    const xtal = new THREE.Mesh(
+      new THREE.BoxGeometry(3.2, 4.2, 10),
+      new THREE.MeshStandardMaterial({ color: 0xe2e8f0, roughness: 0.18, metalness: 0.94 })
+    );
+    xtal.position.set(73.2, 34.5, 0);
+    ultraPart.add(xtal);
+
+    // Dual Aluminum Transducers with Honeycomb Mesh Face
+    const canSideMat = new THREE.MeshStandardMaterial({ color: 0xd1d5db, roughness: 0.24, metalness: 0.92 });
+    const canFaceMat = new THREE.MeshStandardMaterial({ map: meshTex, roughness: 0.42, metalness: 0.72 });
+    [-12.5, 12.5].forEach((z) => {
+      const can = new THREE.Mesh(
+        new THREE.CylinderGeometry(8.1, 8.1, 12, 28),
+        [canSideMat, canFaceMat, canSideMat]
+      );
+      can.rotation.z = -Math.PI / 2;
+      can.position.set(78, 28.5, z);
+      ultraPart.add(can);
+    });
+
+    tagPart(ultraPart, 'ultrasonic', { stage: 0, explode: [46, 22, 0] });
+    robotRoot.add(ultraPart);
+
+    // Animated Acoustic Wave Rings (HC-SR04P -> Obstacle Cylinder)
+    const waveGroup = new THREE.Group();
+    const waveRings = [];
+    for (let i = 0; i < 4; i++) {
+      const ring = new THREE.Mesh(
+        new THREE.RingGeometry(4.5, 5.8, 32),
+        new THREE.MeshBasicMaterial({
+          color: 0x38bdf8, transparent: true, opacity: 0.75, side: THREE.DoubleSide, depthWrite: false
+        })
+      );
+      ring.rotation.y = Math.PI / 2;
+      ring.userData.phase = i * 0.25;
+      waveGroup.add(ring);
+      waveRings.push(ring);
+    }
+    scene.add(waveGroup);
+
+    // =========================================================================
+    // 7. STAGED EXPLODER + X-RAY + PINNED 3D LABELS (FROM exploded-view SKILL)
+    // =========================================================================
+    const smoothstep = (t) => t * t * (3 - 2 * t);
+
+    class StagedExploder {
+      constructor(root) {
+        this.items = root.children.map((p) => ({
+          p,
+          home: p.position.clone(),
+          off: new THREE.Vector3(...(p.userData.explode || [0, 0, 0])),
+          stage: p.userData.stage ?? 0
+        }));
+        this.stages = [...new Set(this.items.map((i) => i.stage))].sort((a, b) => a - b);
+        this.t = 0;
+      }
+      set(t) {
+        this.t = THREE.MathUtils.clamp(t, 0, 1);
+        const n = this.stages.length;
+        const w = n > 1 ? 2 / (n + 1) : 1;
+        for (const it of this.items) {
+          const i = this.stages.indexOf(it.stage);
+          const start = n > 1 ? (i * w) / 2 : 0;
+          const k = smoothstep(THREE.MathUtils.clamp((this.t - start) / w, 0, 1));
+          it.p.position.copy(it.home).addScaledVector(it.off, k);
+        }
+      }
+    }
+    const exploder = new StagedExploder(robotRoot);
+
+    // X-Ray Controller: outer shells (Mica chassis + PCB) go translucent so internals shine through
+    const xrayEntries = [];
+    robotRoot.traverse((o) => {
+      if (!o.isMesh) return;
+      let isShell = false;
+      for (let p = o; p; p = p.parent) if (p.userData && p.userData.shell) isShell = true;
+      if (!isShell) return;
+      for (const m of [].concat(o.material)) {
+        if (!xrayEntries.find((e) => e.m === m)) {
+          xrayEntries.push({ m, opacity: m.opacity, transparent: m.transparent, depthWrite: m.depthWrite });
+        }
+      }
+    });
+    let xrayOn = false;
+    function setXray(on) {
+      xrayOn = on;
+      for (const e of xrayEntries) {
+        e.m.transparent = on || e.transparent;
+        e.m.opacity = on ? 0.18 : e.opacity;
+        e.m.depthWrite = on ? false : e.depthWrite;
+        e.m.needsUpdate = true;
+      }
+      document.getElementById('btn-xray').classList.toggle('active', on);
+    }
+
+    // Pinned 3D Callout Labels with Non-Overlapping SVG Leader Lines
+    const labelsLayer = document.getElementById('labels-layer');
+    const leaderSvg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+    Object.assign(leaderSvg.style, { position: 'absolute', inset: '0', width: '100%', height: '100%', overflow: 'visible' });
+    labelsLayer.appendChild(leaderSvg);
+
+    const labelItems = [];
+    const _proj = new THREE.Vector3();
+    function addLabel(object, partKey, title, note, anchor) {
+      const el = document.createElement('div');
+      el.className = 'label';
+      el.innerHTML = `<b>${title}</b><span>${note}</span>`;
+      el.addEventListener('click', (e) => {
+        e.stopPropagation();
+        selectPart(partKey, true);
+      });
+      const path = document.createElementNS('http://www.w3.org/2000/svg', 'path');
+      path.setAttribute('class', 'leader');
+      const dot = document.createElementNS('http://www.w3.org/2000/svg', 'circle');
+      dot.setAttribute('r', '3');
+      dot.setAttribute('class', 'leader-dot');
+      labelsLayer.appendChild(el);
+      leaderSvg.appendChild(path);
+      leaderSvg.appendChild(dot);
+      labelItems.push({ object, partKey, el, path, dot, anchor: new THREE.Vector3(...anchor) });
+    }
+
+    addLabel(espPart, 'esp32', 'DOIT ESP32 DEVKIT V1', '30P · Micro-USB · CP2102', [-14, 61, 0]);
+    addLabel(tbPart, 'tb6612', 'Driver TB6612FNG', 'Kênh A/B Tiến-Lùi · 2S', [22, 59, 0]);
+    addLabel(pcbPart, 'pcb', 'PCB 2 lớp 92×72 mm', 'Trụ đồng 25 mm · 2×470µF', [-28, 49, 28]);
+    addLabel(ultraPart, 'ultrasonic', 'Siêu âm HC-SR04P', 'H = 28 mm · GPIO 18 / 26', [82, 30, 0]);
+    addLabel(shroudPart, 'shroud', 'Vách che nắng IR (2 tầng)', 'Khung 8.5 mm + Rèm mềm 2.5 mm', [87, 11, -34]);
+    addLabel(sensorPart, 'sensors', '5× TCRT5000 (DO)', 'Gầm 9 mm > gờ 6 mm', [82, 12, 26]);
+    addLabel(rightMotorPart, 'motors', 'Motor N20 + Bánh gai', 'Ø36 mm · Vệt 88 mm', [16, 18, 52]);
+    addLabel(batteryPart, 'battery', 'Pin 2S 18650 (Khoang giữa)', 'Gầm thoáng 18.5 mm > gờ 6 mm', [-24, 33, -18]);
+
+    let labelsVisible = true;
+    function updateLabels() {
+      if (!labelsVisible || window.innerWidth <= 900) return;
+      const r = canvas.getBoundingClientRect();
+      const mid = r.width / 2;
+      const topSafe = 112, botSafe = r.height - 82, marginX = 20, gap = 8;
+      const shown = [];
+      for (const it of labelItems) {
+        _proj.copy(it.anchor);
+        it.object.localToWorld(_proj);
+        _proj.project(camera);
+        const vis = it.object.visible && _proj.z < 1 && Math.abs(_proj.x) < 1.05 && Math.abs(_proj.y) < 1.05;
+        it.el.style.display = it.path.style.display = it.dot.style.display = vis ? '' : 'none';
+        if (!vis) continue;
+        it.sx = (_proj.x * 0.5 + 0.5) * r.width;
+        it.sy = (-_proj.y * 0.5 + 0.5) * r.height;
+        it.h = it.el.offsetHeight || 34;
+        it.w = it.el.offsetWidth || 130;
+        shown.push(it);
+      }
+      for (const left of [true, false]) {
+        const col = shown.filter((it) => (it.sx < mid) === left).sort((a, b) => a.sy - b.sy);
+        let y = topSafe;
+        for (const it of col) {
+          it.ly = Math.max(it.sy - it.h / 2, y);
+          y = it.ly + it.h + gap;
+        }
+        const maxBottom = left ? botSafe : (inspectorEl.classList.contains('collapsed') ? botSafe : botSafe - 245);
+        const over = y - gap - maxBottom;
+        if (over > 0) for (const it of col) it.ly = Math.max(topSafe, it.ly - over);
+        for (const it of col) {
+          const x = left ? marginX : r.width - marginX - it.w;
+          it.el.style.transform = `translate(${x}px, ${it.ly}px)`;
+          it.el.style.textAlign = left ? 'left' : 'right';
+          const ex = left ? x + it.w + 6 : x - 6;
+          const ey = it.ly + it.h / 2;
+          const bend = left ? ex + 20 : ex - 20;
+          it.path.setAttribute('d', `M${ex},${ey} L${bend},${ey} L${it.sx},${it.sy}`);
+          it.dot.setAttribute('cx', it.sx);
+          it.dot.setAttribute('cy', it.sy);
+          const isFocus = it.partKey === activePartKey;
+          it.el.classList.toggle('focus', isFocus);
+          it.path.classList.toggle('focus', isFocus);
+        }
+      }
+    }
+
+    // =========================================================================
+    // 8. RAYCAST PICKING + INSPECTOR + ARCING CAMERA FLIGHTS
+    // =========================================================================
+    const inspectorEl = document.getElementById('inspector');
+    let activePartKey = 'pcb';
+    function selectPart(key, openPanel = true) {
+      const info = PART_INFO[key];
+      if (!info) return;
+      activePartKey = key;
+      document.getElementById('insp-owner').textContent = info.owner;
+      document.getElementById('insp-title').textContent = info.title;
+      document.getElementById('insp-desc').textContent = info.desc;
+      document.getElementById('insp-specs').innerHTML = info.specs
+        .map((s) => `<div class="insp-spec">${s}</div>`)
+        .join('');
+      if (openPanel) inspectorEl.classList.remove('collapsed');
+    }
+    selectPart('pcb', true);
+
+    document.getElementById('insp-close').addEventListener('click', () => {
+      inspectorEl.classList.add('collapsed');
+    });
+
+    const raycaster = new THREE.Raycaster();
+    const pointer = new THREE.Vector2();
+    let downPos = { x: 0, y: 0 };
+    canvas.addEventListener('pointerdown', (e) => { downPos = { x: e.clientX, y: e.clientY }; });
+    canvas.addEventListener('pointerup', (e) => {
+      if (Math.hypot(e.clientX - downPos.x, e.clientY - downPos.y) > 5) return;
+      const r = canvas.getBoundingClientRect();
+      pointer.x = ((e.clientX - r.left) / r.width) * 2 - 1;
+      pointer.y = -((e.clientY - r.top) / r.height) * 2 + 1;
+      raycaster.setFromCamera(pointer, camera);
+      const hits = raycaster.intersectObjects([robotRoot, trackGroup], true);
+      if (hits.length > 0) {
+        const key = hits[0].object.userData.partKey;
+        if (key) selectPart(key, true);
+      }
+    });
+
+    // Named Camera Vantages with smooth arcing flight (rises over midpoint)
+    const VANTAGES = {
+      iso:   { pos: new THREE.Vector3(225, 162, 215), target: new THREE.Vector3(20, 28, 0) },
+      pcb:   { pos: new THREE.Vector3(-42, 138, 125), target: new THREE.Vector3(0, 44, 0) },
+      front: { pos: new THREE.Vector3(245, 52, 0),    target: new THREE.Vector3(40, 26, 0) },
+      top:   { pos: new THREE.Vector3(10, 275, 18),   target: new THREE.Vector3(10, 30, 0) },
+      side:  { pos: new THREE.Vector3(75, 42, 240),   target: new THREE.Vector3(65, 22, 0) }
+    };
+    let flight = null;
+    function flyTo(name) {
+      const v = VANTAGES[name];
+      if (!v) return;
+      flight = {
+        t: 0, dur: 0.85,
+        p0: camera.position.clone(), p1: v.pos.clone(),
+        t0: controls.target.clone(), t1: v.target.clone(),
+        arc: 22
+      };
+      document.querySelectorAll('[data-cam]').forEach((b) => {
+        b.classList.toggle('active', b.dataset.cam === name);
+      });
+    }
+    document.querySelectorAll('[data-cam]').forEach((b) => {
+      b.addEventListener('click', () => flyTo(b.dataset.cam));
+    });
+    controls.addEventListener('start', () => { flight = null; });
+
+    // =========================================================================
+    // 9. UI CONTROLS (EXPLODE SLIDER, X-RAY, LABELS, THEMES, PNG SHOT)
+    // =========================================================================
+    const explodeSlider = document.getElementById('explode');
+    const explodePct = document.getElementById('explode-pct');
+    let explodeTarget = 0, explodeCurr = 0;
+
+    function updateExplodeLabel(v) {
+      if (v < 0.03) explodePct.textContent = 'Lắp ráp';
+      else if (v < 0.35) explodePct.textContent = 'Bước 1: Module';
+      else if (v < 0.65) explodePct.textContent = 'Bước 2: PCB';
+      else if (v < 0.92) explodePct.textContent = 'Bước 3: Cơ khí';
+      else explodePct.textContent = 'Tách toàn bộ';
+    }
+    explodeSlider.addEventListener('input', (e) => {
+      explodeTarget = parseFloat(e.target.value);
+      updateExplodeLabel(explodeTarget);
+    });
+    document.getElementById('btn-explode-toggle').addEventListener('click', () => {
+      explodeTarget = explodeTarget > 0.5 ? 0 : 1;
+      explodeSlider.value = explodeTarget;
+      updateExplodeLabel(explodeTarget);
+    });
+
+    document.getElementById('btn-xray').addEventListener('click', () => setXray(!xrayOn));
+    document.getElementById('btn-labels').addEventListener('click', (e) => {
+      labelsVisible = !labelsVisible;
+      labelsLayer.classList.toggle('hidden', !labelsVisible);
+      e.target.classList.toggle('active', labelsVisible);
+    });
+
+    let autoSpin = false;
     document.getElementById('btn-spin').addEventListener('click', (e) => {
-      controls.autoRotate = !controls.autoRotate;
-      controls.autoRotateSpeed = 1.8;
-      e.target.classList.toggle('active', controls.autoRotate);
+      autoSpin = !autoSpin;
+      controls.autoRotate = autoSpin;
+      controls.autoRotateSpeed = 1.6;
+      e.target.classList.toggle('active', autoSpin);
     });
 
-    document.getElementById('explode').addEventListener('input', (e) => {
-      pcbGroup.position.y = parseFloat(e.target.value) * 44;
+    document.getElementById('chk-shroud').addEventListener('change', (e) => {
+      shroudPart.visible = e.target.checked;
     });
-
     document.getElementById('chk-bump').addEventListener('change', (e) => {
-      obsGroup.visible = e.target.checked;
+      trackGroup.visible = e.target.checked;
+      waveGroup.visible = e.target.checked;
     });
-
-    let useBloom = true;
     document.getElementById('chk-bloom').addEventListener('change', (e) => {
-      useBloom = e.target.checked;
+      bloomPass.enabled = e.target.checked;
     });
 
-    const THEMES = { dark: 0x0b1120, cream: 0xf7f1e3, white: 0xf8fafc };
+    const THEMES = {
+      dark:  { bg: 0x080d1a, floor: 0x0b1222, grid1: 0x1e3a5f, grid2: 0x132038, lightUi: false, exp: 1.06 },
+      cream: { bg: 0xf7f1e3, floor: 0xefe6d5, grid1: 0xd8cbb4, grid2: 0xe6dcc8, lightUi: true,  exp: 0.98 },
+      white: { bg: 0xf8fafc, floor: 0xf1f5f9, grid1: 0xcbd5e1, grid2: 0xe2e8f0, lightUi: true,  exp: 0.96 }
+    };
     document.getElementById('theme-sel').addEventListener('change', (e) => {
-      const col = THEMES[e.target.value];
-      scene.background.setHex(col);
-      scene.fog.color.setHex(col);
+      const th = THEMES[e.target.value];
+      scene.background.setHex(th.bg);
+      scene.fog.color.setHex(th.bg);
+      floorMat.color.setHex(th.floor);
+      gridHelper.material.color.setHex(th.grid1);
+      renderer.toneMappingExposure = th.exp;
+      document.body.classList.toggle('light-ui', th.lightUi);
     });
 
     document.getElementById('btn-shot').addEventListener('click', () => {
-      if (useBloom) composer.render(); else renderer.render(scene, camera);
+      composer.render();
       const a = document.createElement('a');
-      a.download = 'HUSTROY-HRC2026-3D-Studio.png';
+      a.download = 'HUSTROY-HRC2026-3D-Studio-v2.png';
       a.href = canvas.toDataURL('image/png');
       a.click();
     });
 
-    window.addEventListener('resize', () => {
-      camera.aspect = window.innerWidth / window.innerHeight;
-      camera.updateProjectionMatrix();
-      renderer.setSize(window.innerWidth, window.innerHeight);
-      composer.setSize(window.innerWidth, window.innerHeight);
-    });
-
-    // Animation loop (frame-rate independent)
+    // =========================================================================
+    // 10. ANIMATION LOOP & RESIZE
+    // =========================================================================
     const clock = new THREE.Clock();
-    renderer.setAnimationLoop(() => {
+    function animate() {
+      requestAnimationFrame(animate);
       const dt = Math.min(clock.getDelta(), 0.05);
-      const t = clock.elapsedTime;
+      const elapsed = clock.elapsedTime;
 
-      // Animate ultrasonic wave rings
-      for (const ring of sonarRings) {
-        const p = (t * 0.65 + ring.userData.phase) % 1;
-        ring.position.x = 74 + p * 92;
-        const s = 0.65 + p * 1.45;
-        ring.scale.set(s, s, 1);
-        ring.material.opacity = (1 - p) * 0.65;
+      // Smooth damped staged explode
+      if (Math.abs(explodeTarget - explodeCurr) > 0.0005) {
+        explodeCurr = THREE.MathUtils.lerp(explodeCurr, explodeTarget, 1 - Math.exp(-8 * dt));
+        exploder.set(explodeCurr);
       }
 
-      if (targetCamPos && targetLookAt) {
-        camera.position.lerp(targetCamPos, 0.1);
-        controls.target.lerp(targetLookAt, 0.1);
-        if (camera.position.distanceTo(targetCamPos) < 0.8) {
-          targetCamPos = null; targetLookAt = null;
+      // Smooth arcing camera flight
+      if (flight) {
+        flight.t += dt / flight.dur;
+        const k = smoothstep(Math.min(flight.t, 1));
+        camera.position.lerpVectors(flight.p0, flight.p1, k);
+        camera.position.y += Math.sin(k * Math.PI) * flight.arc;
+        controls.target.lerpVectors(flight.t0, flight.t1, k);
+        if (flight.t >= 1) flight = null;
+      }
+
+      // Ultrasonic acoustic wave pulse (originates from HC-SR04P current position!)
+      if (waveGroup.visible) {
+        const originX = 86 + ultraPart.position.x;
+        const originY = 28.5 + ultraPart.position.y;
+        const span = Math.max(25, 166 - originX);
+        for (const ring of waveRings) {
+          const p = (elapsed * 0.65 + ring.userData.phase) % 1;
+          ring.position.set(originX + p * span, originY, 0);
+          const sc = 0.6 + p * 2.1;
+          ring.scale.setScalar(sc);
+          ring.material.opacity = (1 - p) * 0.62;
         }
       }
-      controls.update(dt);
-      if (useBloom) composer.render();
-      else renderer.render(scene, camera);
+
+      controls.update();
+      composer.render();
+      updateLabels();
+    }
+    animate();
+
+    window.addEventListener('resize', () => {
+      const w = window.innerWidth, h = window.innerHeight;
+      camera.aspect = w / h;
+      camera.updateProjectionMatrix();
+      renderer.setSize(w, h);
+      composer.setSize(w, h);
     });
   </script>
 </body>
