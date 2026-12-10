@@ -107,6 +107,18 @@
     .btn.active { background: #0284c7; border-color: #38bdf8; color: #fff; }
     .btn.green { background: #059669; border-color: #34d399; color: #fff; }
     .btn.green:hover { background: #047857; }
+    .board-tabs {
+      display: inline-flex; gap: 4px; padding: 3px; border-radius: 10px;
+      background: rgba(15, 23, 42, 0.55); border: 1px solid var(--border);
+      margin-top: 7px;
+    }
+    .tab-btn {
+      border: none; background: transparent; color: var(--muted);
+      padding: 4px 10px; border-radius: 7px; font-size: 11px; font-weight: 700;
+      cursor: pointer; transition: all .15s ease;
+    }
+    .tab-btn:hover { color: var(--text); }
+    .tab-btn.active { background: #10b981; color: #fff; box-shadow: 0 2px 8px rgba(16, 185, 129, 0.35); }
     .btn.amber.active { background: #d97706; border-color: #fbbf24; color: #fff; }
 
     /* Interactive Inspector Card (collapsible bottom-right) */
@@ -186,9 +198,13 @@
       <p>Kéo xoay 360° · Bấm vào nhãn hoặc linh kiện 3D để soi chi tiết &amp; chân GPIO</p>
       <div class="chips">
         <span class="chip">Xe: 155 × 116 mm</span>
-        <span class="chip">PCB: 92 × 72 mm</span>
+        <span class="chip" id="chip-board">PCB đặt in: 98 × 71 mm</span>
         <span class="chip">Gầm IR: 9 mm (&gt; gờ 6 mm)</span>
-        <span class="chip">Siêu âm: H = 28 mm</span>
+        <span class="chip">Trụ đồng: 30 mm</span>
+      </div>
+      <div class="board-tabs" role="tablist" aria-label="Chọn loại bo mạch">
+        <button class="tab-btn active" id="tab-pcb" type="button">Bản PCB đặt in</button>
+        <button class="tab-btn" id="tab-perf" type="button">Bản Mạch đục lỗ FR-4 (7×9)</button>
       </div>
     </div>
 
@@ -557,6 +573,72 @@
       ctx.fillText('PWR 2S 7.4V', 190, 1390);
       ctx.fillText('C1 470uF   C2 470uF', 520, 1390);
       ctx.fillText('R_DIV 1k/2k', 1290, 1390);
+    });
+
+    // 4a-2. Double-sided Green FR-4 Perfboard 7x9 cm Texture (2048x1536)
+    const perfboardTex = makeCanvasTexture(2048, 1536, (ctx, w, h) => {
+      const grad = ctx.createLinearGradient(0, 0, w, h);
+      grad.addColorStop(0, '#0f7a4c');
+      grad.addColorStop(0.5, '#0b663f');
+      grad.addColorStop(1, '#095334');
+      ctx.fillStyle = grad;
+      ctx.fillRect(0, 0, w, h);
+
+      // Subtle FR-4 fiberglass weave
+      ctx.strokeStyle = 'rgba(255,255,255,0.03)';
+      ctx.lineWidth = 2;
+      for (let x = 0; x < w; x += 20) { ctx.beginPath(); ctx.moveTo(x, 0); ctx.lineTo(x, h); ctx.stroke(); }
+      for (let y = 0; y < h; y += 20) { ctx.beginPath(); ctx.moveTo(0, y); ctx.lineTo(w, y); ctx.stroke(); }
+
+      // White border & coordinate markings
+      ctx.strokeStyle = 'rgba(248, 250, 252, 0.78)';
+      ctx.lineWidth = 5;
+      ctx.strokeRect(42, 42, w - 84, h - 84);
+
+      // 4 large corner M3 mounting holes
+      [[105, 105], [w - 105, 105], [105, h - 105], [w - 105, h - 105]].forEach(([x, y]) => {
+        ctx.fillStyle = '#e2e8f0'; ctx.beginPath(); ctx.arc(x, y, 52, 0, Math.PI * 2); ctx.fill();
+        ctx.fillStyle = '#061510'; ctx.beginPath(); ctx.arc(x, y, 34, 0, Math.PI * 2); ctx.fill();
+      });
+
+      // Standard 2.54 mm grid of silver-tinned plated through-holes (30 cols x 22 rows)
+      const cols = 30, rows = 22;
+      const startX = 165, endX = w - 165, startY = 165, endY = h - 165;
+      const dx = (endX - startX) / (cols - 1);
+      const dy = (endY - startY) / (rows - 1);
+
+      ctx.fillStyle = '#f8fafc';
+      ctx.font = 'bold 24px Consolas, monospace';
+      ctx.textAlign = 'center';
+      for (let c = 0; c < cols; c++) {
+        const px = startX + c * dx;
+        if (c % 2 === 0) {
+          ctx.fillText(String(c + 1).padStart(2, '0'), px, 118);
+          ctx.fillText(String(c + 1).padStart(2, '0'), px, h - 92);
+        }
+      }
+      ctx.textAlign = 'right';
+      for (let r = 0; r < rows; r++) {
+        const py = startY + r * dy;
+        const ch = String.fromCharCode(65 + r);
+        ctx.fillText(ch, 126, py + 8);
+      }
+
+      for (let r = 0; r < rows; r++) {
+        for (let c = 0; c < cols; c++) {
+          const px = startX + c * dx;
+          const py = startY + r * dy;
+          ctx.fillStyle = '#dce4ee';
+          ctx.beginPath(); ctx.arc(px, py, 16, 0, Math.PI * 2); ctx.fill();
+          ctx.fillStyle = '#081b14';
+          ctx.beginPath(); ctx.arc(px, py, 7.5, 0, Math.PI * 2); ctx.fill();
+        }
+      }
+
+      ctx.fillStyle = '#f8fafc';
+      ctx.font = 'bold 34px "Segoe UI", Arial';
+      ctx.textAlign = 'center';
+      ctx.fillText('FR-4 DOUBLE-SIDED PERFBOARD 7×9 cm (2.54mm)', w / 2, 82);
     });
 
     // 4b. Brushed Metal Laser-Etched ESP-WROOM-32 RF Shield
@@ -983,18 +1065,70 @@
     tagPart(shroudPart, 'shroud', { shell: true, stage: 0, explode: [68, -4, 0] });
     robotRoot.add(shroudPart);
 
-    // ---- PART F: MAIN CUSTOM 2-LAYER PCB (92 x 72 mm, ON 25mm STANDOFFS, STAGE 1) ----
+    // ---- PART F: MAIN BOARD (TOGGLES BETWEEN CUSTOM PCB & FR-4 7x9 PERFBOARD, STAGE 1) ----
     const pcbPart = new THREE.Group();
     const pcbEdgeMat = new THREE.MeshStandardMaterial({ color: 0x064e3b, roughness: 0.48, metalness: 0.1 });
     const pcbTopMat = new THREE.MeshPhysicalMaterial({
       map: pcbTopTex, roughness: 0.28, metalness: 0.14, clearcoat: 0.72, clearcoatRoughness: 0.18
     });
+    const pcbBotMat = new THREE.MeshPhysicalMaterial({
+      map: pcbTopTex, roughness: 0.32, metalness: 0.12, clearcoat: 0.55
+    });
     const pcbMesh = new THREE.Mesh(
       new THREE.BoxGeometry(92, 2.0, 72),
-      [pcbEdgeMat, pcbEdgeMat, pcbTopMat, pcbEdgeMat, pcbEdgeMat, pcbEdgeMat]
+      [pcbEdgeMat, pcbEdgeMat, pcbTopMat, pcbBotMat, pcbEdgeMat, pcbEdgeMat]
     );
     pcbMesh.position.set(0, 47.5, 0);
     pcbPart.add(pcbMesh);
+
+    // Mini-560 Fixed 5V Buck Module (29 x 18 mm blue PCB + 4R7 gray square inductor)
+    const buckPcb = new THREE.Mesh(
+      new THREE.BoxGeometry(24, 1.6, 16),
+      new THREE.MeshPhysicalMaterial({ color: 0x1d4ed8, roughness: 0.34, clearcoat: 0.45 })
+    );
+    buckPcb.position.set(-14, 49.4, -24);
+    pcbPart.add(buckPcb);
+    const buckCoil = new THREE.Mesh(
+      new THREE.BoxGeometry(8.5, 4.2, 8.5),
+      new THREE.MeshStandardMaterial({ color: 0x64748b, roughness: 0.42, metalness: 0.35 })
+    );
+    buckCoil.position.set(-14, 52.2, -24);
+    pcbPart.add(buckCoil);
+
+    // Hand-soldered jumper wires & tin bridges underneath board (visible ONLY in Perfboard 7x9 mode!)
+    const perfWiresGroup = new THREE.Group();
+    perfWiresGroup.visible = false;
+    const addPerfWire = (pts, colorHex, radius = 0.65) => {
+      const curve = new THREE.CatmullRomCurve3(pts.map(([x, y, z]) => new THREE.Vector3(x, y, z)));
+      const geo = new THREE.TubeGeometry(curve, 18, radius, 8, false);
+      const mat = new THREE.MeshStandardMaterial({ color: colorHex, roughness: 0.42, metalness: 0.15 });
+      perfWiresGroup.add(new THREE.Mesh(geo, mat));
+    };
+    // Bottom-side hand-soldered power & signal jumpers (y = 45.6..46.3 mm)
+    addPerfWire([[-34, 46.2, 24], [-34, 45.2, 0], [-34, 46.2, -25]], 0xef4444, 0.9); // BAT+ -> SW1 (Red)
+    addPerfWire([[-34, 46.2, -25], [-18, 45.4, -24], [-18, 46.2, 26]], 0xef4444, 0.85); // VM -> Buck -> C1 (Red)
+    addPerfWire([[-18, 46.2, 26], [4, 45.3, 18], [22, 46.2, 9.5]], 0xef4444, 0.85); // VM -> TB6612 (Red)
+    addPerfWire([[-6, 46.2, -24], [-14, 45.3, -13.5], [-6, 46.2, 26]], 0xf97316, 0.8); // 5V Buck -> ESP32 VIN (Orange)
+    addPerfWire([[-34, 46.2, 18], [-12, 45.0, 14], [10, 45.0, 14], [22, 46.2, -9.5]], 0x1e293b, 0.9); // GND star bus (Black)
+    // Signal jumpers from ESP32 to TB6612 (PWMA/B, AIN1/2, BIN1/2, STBY)
+    [
+      { z1: -12.5, z2: -9.5, x1: -24, x2: 14, col: 0x22c55e },
+      { z1: -12.5, z2: -9.5, x1: -18, x2: 17, col: 0x38bdf8 },
+      { z1: -12.5, z2: -9.5, x1: -10, x2: 20, col: 0xfacc15 },
+      { z1: 12.5,  z2: 9.5,  x1: -22, x2: 15, col: 0xa855f7 },
+      { z1: 12.5,  z2: 9.5,  x1: -14, x2: 19, col: 0x38bdf8 },
+      { z1: 12.5,  z2: 9.5,  x1: -4,  x2: 23, col: 0x22c55e }
+    ].forEach(({ z1, z2, x1, x2, col }) => {
+      addPerfWire([[x1, 46.2, z1], [(x1 + x2) / 2, 45.1, (z1 + z2) / 2], [x2, 46.2, z2]], col, 0.55);
+    });
+    // Silver tin-bridge strips along ESP32 & TB6612 header undersides
+    const tinMat = new THREE.MeshStandardMaterial({ color: 0xe2e8f0, roughness: 0.22, metalness: 0.92 });
+    [-13.5, 13.5].forEach((z) => {
+      const strip = new THREE.Mesh(new THREE.BoxGeometry(42, 0.5, 1.8), tinMat);
+      strip.position.set(-14, 46.3, z);
+      perfWiresGroup.add(strip);
+    });
+    pcbPart.add(perfWiresGroup);
 
     // 2x 470uF 16V Electrolytic Capacitors (with silver cross-vent top!)
     const capBodyMat = new THREE.MeshPhysicalMaterial({ color: 0x0f172a, roughness: 0.34, clearcoat: 0.4 });
@@ -1468,6 +1602,63 @@
     document.getElementById('chk-bloom').addEventListener('change', (e) => {
       bloomPass.enabled = e.target.checked;
     });
+
+    // Switch between Custom PCB (98x71 mm) and FR-4 Double-Sided Perfboard (7x9 cm)
+    const BOARD_MODES = {
+      pcb: {
+        chip: 'PCB đặt in: 98 × 71 mm',
+        labelTitle: 'PCB 2 lớp 98×71 mm',
+        labelNote: 'Mini-560 5V · 2×470µF · Trụ 30 mm',
+        info: {
+          owner: 'Team Nguồn & Điện',
+          title: 'Bo mạch PCB 2 lớp đặt in (98 × 71 mm)',
+          desc: 'Bản PCB 2 lớp đặt in nhà máy (file HUSTROY-HRC2026-PCB-Gerber.zip): phủ mass GND 2 mặt, tích hợp Mini-560 cố định 5V, 2 tụ lọc 470 µF, đủ AIN1/2 & BIN1/2 và cổng chờ siêu âm HC-SR04.',
+          specs: [
+            'Kích thước: 98.04 × 71.12 × 1.6 mm (≤ 10×10 cm)',
+            '4 lỗ M3 (Ø3.2 mm) trên trụ đồng 30 mm',
+            'Tụ lọc: 2× 470 µF 16V (Low ESR) + 3× 100 nF (104)',
+            'Chi phí in: ~150k–250k / 5 tấm (chờ 5–7 ngày)'
+          ]
+        }
+      },
+      perf: {
+        chip: 'Mạch đục lỗ FR-4: 7×9 cm (~15k)',
+        labelTitle: 'Mạch đục lỗ FR-4 (7×9 cm)',
+        labelNote: '2 mặt mạ thiếc · Dây câu mặt dưới',
+        info: {
+          owner: 'Team Nguồn & Điện (Vòng loại 19/12)',
+          title: 'Mạch đục lỗ 2 mặt FR-4 xanh lá (7 × 9 cm)',
+          desc: 'Giải pháp nhanh & rẻ nhất cho Vòng loại 19/12: mua ngay tại 84 Đại Cồ Việt (~15k/tấm), cắm ESP32 + TB6612 + Mini-560 5V lên lỗ chuẩn 2.54 mm rồi hàn dây câu gọn ở mặt dưới (xoay xuống đáy hoặc bấm X-Ray/Tách tầng để xem dây câu!).',
+          specs: [
+            'Kích thước: 90 × 70 × 1.6 mm · Lưới lỗ 2.54 mm',
+            '2 mặt mạ thiếc chống bong pad · Có sẵn 4 lỗ M3 góc',
+            'Chi phí: ~15.000đ/tấm · Lấy ngay trong ngày!',
+            'Dùng chung 100% linh kiện: Mini-560 5V, 470µF, 104'
+          ]
+        }
+      }
+    };
+    const pcbLabelItem = labelItems.find((it) => it.partKey === 'pcb');
+    function setBoardMode(mode) {
+      const isPerf = mode === 'perf';
+      const cfg = BOARD_MODES[mode];
+      pcbTopMat.map = isPerf ? perfboardTex : pcbTopTex;
+      pcbBotMat.map = isPerf ? perfboardTex : pcbTopTex;
+      pcbTopMat.needsUpdate = true;
+      pcbBotMat.needsUpdate = true;
+      perfWiresGroup.visible = isPerf;
+      document.getElementById('tab-pcb').classList.toggle('active', !isPerf);
+      document.getElementById('tab-perf').classList.toggle('active', isPerf);
+      document.getElementById('chip-board').textContent = cfg.chip;
+      PART_INFO.pcb = cfg.info;
+      if (pcbLabelItem) {
+        pcbLabelItem.el.querySelector('b').textContent = cfg.labelTitle;
+        pcbLabelItem.el.querySelector('span').textContent = cfg.labelNote;
+      }
+      if (activePartKey === 'pcb') selectPart('pcb', false);
+    }
+    document.getElementById('tab-pcb').addEventListener('click', () => setBoardMode('pcb'));
+    document.getElementById('tab-perf').addEventListener('click', () => setBoardMode('perf'));
 
     const THEMES = {
       dark:  { bg: 0x080d1a, floor: 0x0b1222, grid1: 0x1e3a5f, grid2: 0x132038, lightUi: false, exp: 1.06 },
