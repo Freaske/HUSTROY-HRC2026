@@ -242,6 +242,8 @@
         <span class="stage-pill" id="explode-pct">Lắp ráp</span>
       </label>
       <button class="btn" id="btn-explode-toggle">Tách / Gộp</button>
+      <label><input id="chk-canopy" type="checkbox" checked /> Vỏ che khí động học</label>
+      <label><input id="chk-wires" type="checkbox" checked /> Dây nối thật</label>
       <label><input id="chk-shroud" type="checkbox" checked /> Vách che nắng IR</label>
       <label><input id="chk-bump" type="checkbox" checked /> Gờ 6 mm &amp; Trụ Ø20×50</label>
       <label><input id="chk-bloom" type="checkbox" checked /> LED Bloom</label>
@@ -333,6 +335,28 @@
           "Khung cứng (EVA/PLA đen): đáy cách sân 8.5 mm",
           "Viền rèm mềm xẻ răng: rủ xuống cách sân 2.5 mm",
           "Bấm X-Ray hoặc Tách tầng để soi 5 mắt IR bên trong"
+        ]
+      },
+      wiring: {
+        owner: "Team Nguồn & Điện",
+        title: "Hệ thống dây nối thực tế (Wire Harness)",
+        desc: "Toàn bộ dây rời trên xe được gom thành đúng 4 bó gọn gàng: 5 bó Dupont ngắn từ 5 mắt TCRT5000 lên mép trước bo mạch, 2 cặp dây motor N20 vào 2 cổng J_MR/J_ML, cặp dây silicon Đỏ-Đen từ pin 2S lên Domino J_PWR và bó 4 dây siêu âm.",
+        specs: [
+          "5× TCRT5000 → J_S1..J_S5 (3 dây/mắt: Đỏ 3V3, Đen GND, Màu DO)",
+          "2× Motor N20 → J_MR (Đỏ-Trắng) & J_ML (Vàng-Xanh)",
+          "Pin 2S khoang giữa → Domino J_PWR (Silicon 20AWG Đỏ/Đen)",
+          "Siêu âm HC-SR04P → J_US (4 dây, để dành Chung kết)"
+        ]
+      },
+      canopy: {
+        owner: "Thắng (Cơ khí – In 3D / Mica)",
+        title: "Vỏ che khí động học HUSTROY · 2026",
+        desc: "Nắp vỏ in 3D PLA Trắng Ngọc phối Carbon + sọc Đỏ Bách Khoa che kín toàn bộ bo mạch & dây nối bên trong cho xe gọn đẹp như xe đua. Tích hợp cửa sổ mica trong trên mui soi đèn LED ESP32, khe đuôi hở sẵn cổng Micro-USB & công tắc nguồn (không cần tháo vỏ khi nạp code).",
+        specs: [
+          "Vật liệu đề xuất: In 3D PLA mỏng 1.5 mm (~35 g) hoặc Mica cắt CNC",
+          "Gắn nhanh bằng 2 chốt nam châm / 4 ốc tai vặn tháo trong 3 giây",
+          "Khe tản nhiệt 2 bên hông + hở sẵn cổng Micro-USB & công tắc tổng",
+          "Bấm X-Ray hoặc Tách / Gộp để soi toàn bộ nội thất bên trong"
         ]
       },
       motors: {
@@ -1331,6 +1355,164 @@
     tagPart(ultraPart, 'ultrasonic', { stage: 0, explode: [46, 22, 0] });
     robotRoot.add(ultraPart);
 
+    // ---- PART J: REAL 3D WIRE HARNESSES (SENSORS, MOTORS, 2S BATTERY, ULTRASONIC) ----
+    const wiringPart = new THREE.Group();
+    const addHarnessWire = (pts, colorHex, radius = 0.72) => {
+      const curve = new THREE.CatmullRomCurve3(pts.map(([x, y, z]) => new THREE.Vector3(x, y, z)));
+      const geo = new THREE.TubeGeometry(curve, 24, radius, 8, false);
+      const mat = new THREE.MeshStandardMaterial({ color: colorHex, roughness: 0.45, metalness: 0.08 });
+      wiringPart.add(new THREE.Mesh(geo, mat));
+    };
+
+    // 1. 5x TCRT5000 -> Front PCB Headers (J_S1..J_S5): 3 wires per sensor (Red 3V3, Black GND, Color DO)
+    const sigCols = [0xfacc15, 0x22c55e, 0x38bdf8, 0xa855f7, 0xf97316];
+    const sensorZs = [-36, -18, 0, 18, 36];
+    sensorZs.forEach((sz, i) => {
+      const pz = -26 + i * 13; // neatly spaced headers along front edge of PCB (x = 41)
+      // Signal DO wire
+      addHarnessWire([[64, 13.0, sz], [56, 20, sz * 0.92], [49, 38, (sz + pz) * 0.5], [42, 49.5, pz]], sigCols[i], 0.65);
+      // 3V3 Red wire
+      addHarnessWire([[64, 13.0, sz - 2.2], [55, 19, sz * 0.9 - 2], [48, 37, (sz + pz) * 0.5 - 1.6], [42, 49.5, pz - 2.0]], 0xef4444, 0.55);
+      // GND Black wire
+      addHarnessWire([[64, 13.0, sz + 2.2], [55, 19, sz * 0.9 + 2], [48, 37, (sz + pz) * 0.5 + 1.6], [42, 49.5, pz + 2.0]], 0x1e293b, 0.55);
+      // Small black 3-pin Dupont housing on PCB front edge
+      const dup = new THREE.Mesh(
+        new THREE.BoxGeometry(3.2, 6.2, 7.6),
+        new THREE.MeshStandardMaterial({ color: 0x0f172a, roughness: 0.55 })
+      );
+      dup.position.set(42, 51.5, pz);
+      wiringPart.add(dup);
+    });
+
+    // 2. Left & Right N20 Motor Wires -> PCB Motor Headers (J_MR & J_ML)
+    // Right motor (z = +8.5 -> up right side of PCB at x = 32, z = +26)
+    addHarnessWire([[16, 18.2, 9.5], [22, 18.2, 16], [30, 32, 26], [31, 49.5, 25]], 0xef4444, 0.82);
+    addHarnessWire([[16, 18.2, 7.5], [24, 18.2, 15], [32, 32, 29], [31, 49.5, 28.5]], 0xf8fafc, 0.82);
+    // Left motor (z = -8.5 -> up left side of PCB at x = 32, z = -26)
+    addHarnessWire([[16, 18.2, -9.5], [22, 18.2, -16], [30, 32, -26], [31, 49.5, -25]], 0xfacc15, 0.82);
+    addHarnessWire([[16, 18.2, -7.5], [24, 18.2, -15], [32, 32, -29], [31, 49.5, -28.5]], 0x38bdf8, 0.82);
+
+    // 3. 2S 18650 Battery Silicon Leads (20 AWG Red/Black) -> Blue Screw Terminal J_PWR (-34, 52, 24)
+    addHarnessWire([[-48, 31.5, 11], [-53, 35, 21], [-45, 45, 27], [-36, 51.5, 25.5]], 0xdc2626, 1.15);
+    addHarnessWire([[-48, 31.5, 6],  [-52, 34, 17], [-44, 44, 23], [-36, 51.5, 22.0]], 0x111827, 1.15);
+
+    // 4. Ultrasonic HC-SR04P 4-wire ribbon -> J_US on PCB front-right
+    [[-3, 0xef4444], [-1, 0x38bdf8], [1, 0x22c55e], [3, 0x1e293b]].forEach(([dz, col]) => {
+      addHarnessWire([[70, 29, dz], [60, 34, dz + 10], [49, 44, dz + 24], [38, 49.5, dz + 30]], col, 0.48);
+    });
+
+    tagPart(wiringPart, 'wiring', { stage: 1, explode: [12, 16, 0] });
+    robotRoot.add(wiringPart);
+
+    // ---- PART K: SLEEK AERO CANOPY SHELL (3D-PRINTED PLA / SMOKED MICA, STAGE -1 — LIFTS FIRST!) ----
+    const canopyPart = new THREE.Group();
+
+    // Canopy livery texture (Pearl White + HUST Red racing stripe + HUSTROY 2026 logo)
+    const canopyTex = makeCanvasTexture(1024, 512, (ctx, w, h) => {
+      const g = ctx.createLinearGradient(0, 0, w, h);
+      g.addColorStop(0, '#f8fafc');
+      g.addColorStop(0.5, '#eef2f6');
+      g.addColorStop(1, '#dbe4ee');
+      ctx.fillStyle = g;
+      ctx.fillRect(0, 0, w, h);
+      // HUST Crimson racing stripes along center
+      ctx.fillStyle = '#dc2626';
+      ctx.fillRect(0, h * 0.43, w, h * 0.045);
+      ctx.fillRect(0, h * 0.525, w, h * 0.045);
+      // Subtle carbon side trim
+      ctx.fillStyle = '#1e293b';
+      ctx.fillRect(0, 0, w, 46);
+      ctx.fillRect(0, h - 46, w, 46);
+      // Bold HUSTROY · HRC 2026 emblem
+      ctx.fillStyle = '#0f172a';
+      ctx.font = '900 58px "Segoe UI", Arial';
+      ctx.textAlign = 'center';
+      ctx.fillText('HUSTROY', w * 0.52, h * 0.34);
+      ctx.fillStyle = '#dc2626';
+      ctx.font = '800 34px Consolas, monospace';
+      ctx.fillText('HRC 2026 · RACING SPEC', w * 0.52, h * 0.72);
+    });
+
+    const canopyShellMat = new THREE.MeshPhysicalMaterial({
+      map: canopyTex, roughness: 0.22, metalness: 0.06, clearcoat: 0.88, clearcoatRoughness: 0.12,
+      side: THREE.DoubleSide
+    });
+    const carbonPodMat = new THREE.MeshPhysicalMaterial({
+      color: 0x1e293b, roughness: 0.38, metalness: 0.28, clearcoat: 0.45
+    });
+    const crimsonAccentMat = new THREE.MeshPhysicalMaterial({
+      color: 0xdc2626, roughness: 0.25, metalness: 0.15, clearcoat: 0.8
+    });
+    const smokedGlassMat = new THREE.MeshPhysicalMaterial({
+      color: 0x0f172a, roughness: 0.08, metalness: 0.05,
+      transmission: 0.76, thickness: 2.0, transparent: true, opacity: 0.62
+    });
+
+    // Sleek sculpted top aero cowling (ExtrudeGeometry side profile along Z, hollow shell look)
+    // Top roof deck (covers PCB & modules cleanly from x = -48 to +48, y = 66..68, tapers down at front nose!)
+    const roofDeck = new THREE.Mesh(new THREE.BoxGeometry(84, 2.2, 68), canopyShellMat);
+    roofDeck.position.set(-2, 66.5, 0);
+    canopyPart.add(roofDeck);
+
+    // Sloped aerodynamic front hood (tapers smoothly from roof down toward nose above ultrasonic!)
+    const frontHood = new THREE.Mesh(new THREE.BoxGeometry(28, 2.2, 64), canopyShellMat);
+    frontHood.position.set(50.5, 58.2, 0);
+    frontHood.rotation.z = -0.62;
+    canopyPart.add(frontHood);
+
+    // Smoked acrylic inspection window on top roof (shows ESP32 LEDs glowing inside!)
+    const topWindow = new THREE.Mesh(new THREE.BoxGeometry(36, 2.6, 26), smokedGlassMat);
+    topWindow.position.set(-12, 66.8, 0);
+    canopyPart.add(topWindow);
+    // Crimson trim frame around window
+    const winTrim = new THREE.Mesh(new THREE.BoxGeometry(39, 1.0, 29), crimsonAccentMat);
+    winTrim.position.set(-12, 67.4, 0);
+    canopyPart.add(winTrim);
+
+    // Sleek Rear Aero Wing / Spoiler (compact F1-style rear lip, leaves rear USB-C/Micro-USB & switch 100% open!)
+    const wingBlade = new THREE.Mesh(new THREE.BoxGeometry(14, 1.8, 76), crimsonAccentMat);
+    wingBlade.position.set(-48, 73.5, 0);
+    wingBlade.rotation.z = 0.18;
+    canopyPart.add(wingBlade);
+    [-28, 28].forEach((z) => {
+      const pylon = new THREE.Mesh(new THREE.BoxGeometry(10, 9, 2.2), carbonPodMat);
+      pylon.position.set(-45, 69.5, z);
+      canopyPart.add(pylon);
+    });
+
+    // Sculpted Carbon Side Pods (left & right fairings hiding battery bay & motor wires, leaving wheels & rear port clear!)
+    [-38.5, 38.5].forEach((z) => {
+      // Main side skirt wall (rear half covering battery bay & PCB side, clears wheel arch at x = 16!)
+      const rearPod = new THREE.Mesh(new THREE.BoxGeometry(52, 42, 2.2), carbonPodMat);
+      rearPod.position.set(-28, 45.5, z);
+      canopyPart.add(rearPod);
+      // Upper wheel-arch bridge over the N20 wheel (x = 16, y = 48..66)
+      const archTop = new THREE.Mesh(new THREE.BoxGeometry(44, 18, 2.2), carbonPodMat);
+      archTop.position.set(20, 57.5, z);
+      canopyPart.add(archTop);
+      // Crimson racing side stripe along pod
+      const sideStripe = new THREE.Mesh(new THREE.BoxGeometry(48, 3.2, 2.6), crimsonAccentMat);
+      sideStripe.position.set(-28, 56, z);
+      canopyPart.add(sideStripe);
+      // 3 angled cooling louver vents on side pod
+      for (let i = 0; i < 3; i++) {
+        const vent = new THREE.Mesh(new THREE.BoxGeometry(2.2, 12, 2.8), smokedGlassMat);
+        vent.position.set(-14 - i * 8, 42, z);
+        vent.rotation.z = 0.28;
+        canopyPart.add(vent);
+      }
+    });
+
+    // Rear bumper frame (open center cutout for Micro-USB cable & red power switch!)
+    [-25, 25].forEach((z) => {
+      const rearPost = new THREE.Mesh(new THREE.BoxGeometry(2.2, 44, 24), carbonPodMat);
+      rearPost.position.set(-53.5, 45.5, z);
+      canopyPart.add(rearPost);
+    });
+
+    tagPart(canopyPart, 'canopy', { shell: true, stage: -1, explode: [0, 92, 0] });
+    robotRoot.add(canopyPart);
+
     // Animated Acoustic Wave Rings (HC-SR04P -> Obstacle Cylinder)
     const waveGroup = new THREE.Group();
     const waveRings = [];
@@ -1430,6 +1612,8 @@
       labelItems.push({ object, partKey, el, path, dot, anchor: new THREE.Vector3(...anchor) });
     }
 
+    addLabel(canopyPart, 'canopy', 'Vỏ giáp khí động học', 'In 3D PLA / Mica · Hở USB & công tắc', [-12, 72, 0]);
+    addLabel(wiringPart, 'wiring', '4 bó dây nối thực tế', '5×IR · 2×N20 · Pin 2S · Siêu âm', [52, 34, 26]);
     addLabel(espPart, 'esp32', 'DOIT ESP32 DEVKIT V1', '30P · Micro-USB · CP2102', [-14, 61, 0]);
     addLabel(tbPart, 'tb6612', 'Driver TB6612FNG', 'Kênh A/B Tiến-Lùi · 2S', [22, 59, 0]);
     addLabel(pcbPart, 'pcb', 'PCB 2 lớp 92×72 mm', 'Trụ đồng 25 mm · 2×470µF', [-28, 49, 28]);
@@ -1592,6 +1776,12 @@
       e.target.classList.toggle('active', autoSpin);
     });
 
+    document.getElementById('chk-canopy').addEventListener('change', (e) => {
+      canopyPart.visible = e.target.checked;
+    });
+    document.getElementById('chk-wires').addEventListener('change', (e) => {
+      wiringPart.visible = e.target.checked;
+    });
     document.getElementById('chk-shroud').addEventListener('change', (e) => {
       shroudPart.visible = e.target.checked;
     });
