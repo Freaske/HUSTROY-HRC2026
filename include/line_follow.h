@@ -52,6 +52,8 @@ struct FollowOutput {
     float d = 0;
     float base = 0;
     float correction = 0;
+    bool bumpActive = false;
+    bool gearActive = false;
     int left = 0;
     int right = 0;
 };
@@ -120,6 +122,17 @@ private:
     bool finishApproachArmed_ = false;
     unsigned finishApproachAt_ = 0;
     unsigned finishBorderUs_ = 0;
+    unsigned bumpSlowUs_ = 0;
+    unsigned bumpCrossUs_ = 0;
+    unsigned bumpGraceUs_ = 0;
+    unsigned bumpCount_ = 0;
+    unsigned bumpClearUs_ = 0;
+    bool inBumpPulse_ = false;
+    unsigned gearModeUs_ = 0;
+    unsigned gearStraightUs_ = 0;
+    int lastTurnDir_ = 0;
+    unsigned lastTurnAt_ = 0;
+    unsigned gearFlipCount_ = 0;
     int direction_ = 0;
     int directionCandidate_ = 0;
     std::array<int, 2> motorSigns_{};

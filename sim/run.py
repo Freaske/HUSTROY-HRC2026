@@ -14,7 +14,10 @@ from urllib.parse import parse_qs, urlsplit
 
 DIRECTORY = Path(__file__).resolve().parent
 ROOT = DIRECTORY.parent
-TRACKS = ("hrc2026", "straight", "curve", "corner", "cross", "gap", "finish")
+TRACKS = (
+    "qual2026", "hust_full", "hrc2026", "hust90", "gear", "bumps", "hexagon", "invert",
+    "straight", "curve", "corner", "cross", "gap", "finish",
+)
 SIM_CONFIG = {
     "MOTOR_HARDWARE_ENABLED": "true",
     "MOTOR_PWMA_PIN": "18",
@@ -70,23 +73,28 @@ def invoke(executable, *arguments):
 
 
 def run_arguments(query, config):
-    values = parse_qs(query, max_num_fields=4)
-    if values.keys() != {"track", "kp", "kd", "speed"} or any(len(v) != 1 for v in values.values()):
+    values = parse_qs(query, max_num_fields=6)
+    required = {"track", "kp", "kd", "speed"}
+    optional = {"pivot", "bump"}
+    if not required <= values.keys() or not values.keys() <= (required | optional) or any(len(v) != 1 for v in values.values()):
         raise ValueError("Cần chọn bài chạy và nhập KP, KD, PWM nền.")
     track, kp, kd, speed = (values[key][0] for key in ("track", "kp", "kd", "speed"))
+    pivot = values.get("pivot", [str(config["pivot"])])[0]
+    bump = values.get("bump", [str(config["bump"])])[0]
     if track not in TRACKS:
         raise ValueError("Bài chạy không hợp lệ.")
     try:
-        kp, kd, speed = float(kp), float(kd), int(speed)
+        kp, kd, speed, pivot, bump = float(kp), float(kd), int(speed), int(pivot), int(bump)
     except ValueError:
-        raise ValueError("KP, KD phải là số và PWM nền phải là số nguyên.") from None
+        raise ValueError("KP, KD phải là số và PWM phải là số nguyên.") from None
     if not all(math.isfinite(gain) and 0 <= gain <= 1000 for gain in (kp, kd)):
         raise ValueError("KP và KD phải nằm trong khoảng 0–1000.")
     if any(0 < gain < float.fromhex("0x1p-126") for gain in (kp, kd)):
         raise ValueError("KP hoặc KD quá nhỏ cho firmware. Nhập 0 hoặc tăng giá trị.")
-    if not 1 <= speed <= config["maxSpeed"]:
-        raise ValueError(f"PWM nền phải nằm trong khoảng 1–{config['maxSpeed']}.")
-    return track, kp, kd, speed
+    for label, pwm in (("PWM nền", speed), ("PIVOT", pivot), ("BUMP", bump)):
+        if not 1 <= pwm <= config["maxSpeed"]:
+            raise ValueError(f"{label} phải nằm trong khoảng 1–{config['maxSpeed']}.")
+    return track, kp, kd, speed, pivot, bump
 
 
 def serve(executable, config, port):
@@ -130,21 +138,91 @@ def serve(executable, config, port):
         server.serve_forever()
 
 
+def summarize_run(track, run):
+    frames = run["frames"]
+    last = frames[-1]
+    has_checkpoint = bool(run["track"]["checkpoints"])
+    passed = run["checkpointReached"] if has_checkpoint else False
+    result = "Qua mốc" if passed else (last["stop"] or "STOP")
+    max_err = max((abs(f["error"]) for f in frames), default=0.0)
+    lost_frames = sum(1 for f in frames if f["line"] == "LINE_LOST")
+    pivot_frames = sum(1 for f in frames if f["left"] * f["right"] < 0)
+    gear_frames = sum(1 for f in frames if f.get("gear"))
+    bump_frames = [f for f in frames if f.get("bump")]
+    bump_pwm = ""
+    if bump_frames:
+        avg_pwms = [round((f["left"] + f["right"]) / 2) for f in bump_frames]
+        bump_pwm = f"{min(avg_pwms)}..{max(avg_pwms)}"
+    return {
+        "track": track,
+        "time_s": last["t"] / 1000.0,
+        "distance_mm": last["distance"],
+        "result": result,
+        "passed": passed,
+        "has_checkpoint": has_checkpoint,
+        "max_err": max_err,
+        "lost_frames": lost_frames,
+        "pivot_frames": pivot_frames,
+        "gear_frames": gear_frames,
+        "bump_frames": len(bump_frames),
+        "bump_pwm": bump_pwm,
+        "last": last,
+    }
+
+
+def write_log(path, config, summaries):
+    lines = [
+        "# Log chạy giả lập Vòng loại HRC 2026",
+        "",
+        f"- Tham số: `KP={config['kp']}`, `KD={config['kd']}`, `SPD={config['speed']}`, `PIVOT={config['pivot']}`, `BUMP={config['bump']}`",
+        "",
+        "| Bài test | Thời gian (s) | Quãng đường (mm) | Kết quả | Max |e| | Mất line (tick) | Pivot (tick) | Gear (tick) | Gờ giảm tốc (tick / PWM) |",
+        "|---|---:|---:|---|---:|---:|---:|---:|---|",
+    ]
+    failures = []
+    for s in summaries:
+        bump_col = f"{s['bump_frames']} ({s['bump_pwm']})" if s["bump_frames"] else "0"
+        lines.append(
+            f"| `{s['track']}` | {s['time_s']:.2f} | {s['distance_mm']:.1f} | {s['result']} | "
+            f"{s['max_err']:.2f} | {s['lost_frames']} | {s['pivot_frames']} | {s['gear_frames']} | {bump_col} |"
+        )
+        if not s["passed"]:
+            last = s["last"]
+            failures.append(
+                f"- **`{s['track']}`**: dừng với `{s['result']}` tại `t={last['t']} ms`, "
+                f"vị trí `({last['x']:.1f}, {last['y']:.1f}) mm`, `BITS={last['bits']}`, "
+                f"`LINE={last['line']}`, `PWM=({last['left']}, {last['right']})`."
+            )
+    if failures:
+        lines.extend(["", "## Chi tiết lỗi / trạng thái dừng", "", *failures])
+    Path(path).write_text("\n".join(lines) + "\n", encoding="utf-8")
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--port", type=int, default=8765, help="Cổng localhost (mặc định 8765)")
     parser.add_argument("--demo", action="store_true", help="Chạy các bài mẫu và in kết quả trong terminal")
+    parser.add_argument("--log", help="Ghi báo cáo Markdown kết quả và lỗi giả lập khi chạy --demo")
     options = parser.parse_args()
     try:
         with tempfile.TemporaryDirectory(prefix="hustroy-sim-") as directory:
             executable = build(Path(directory))
             config = json.loads(invoke(executable))
             if options.demo:
+                summaries = []
                 for track in TRACKS:
-                    run = json.loads(invoke(executable, track, config["kp"], config["kd"], config["speed"]))
-                    last = run["frames"][-1]
-                    result = "Qua mốc" if run["checkpointReached"] else last["stop"]
-                    print(f"{track:8} {last['t'] / 1000:5.2f} s  {last['distance']:7.1f} mm  {result}")
+                    run = json.loads(invoke(
+                        executable, track, config["kp"], config["kd"], config["speed"],
+                        config["pivot"], config["bump"],
+                    ))
+                    summary = summarize_run(track, run)
+                    summaries.append(summary)
+                    print(
+                        f"{track:10} {summary['time_s']:5.2f} s  {summary['distance_mm']:7.1f} mm  "
+                        f"{summary['result']:18} pivot={summary['pivot_frames']:3d} gear={summary['gear_frames']:3d} bump={summary['bump_frames']:3d}"
+                    )
+                if options.log:
+                    write_log(options.log, config, summaries)
             else:
                 serve(executable, config, options.port)
     except KeyboardInterrupt:

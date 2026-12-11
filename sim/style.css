@@ -79,7 +79,7 @@ canvas { display: block; max-width: 100%; max-height: 72vh; width: auto; height:
 
 .sidebar { display: grid; gap: 14px; }
 .side-panel { padding: 15px; }
-.tuning-fields { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; margin-top: 13px; }
+.tuning-fields { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; margin-top: 13px; }
 .tuning-fields label { font-size: 12px; font-weight: 650; }
 .tuning-fields input { display: block; width: 100%; margin-top: 5px; padding: 8px 6px 8px 9px; border-radius: 6px; border: 1px solid #cad7e6; color: var(--ink); background: #f8faff; font: 14px var(--mono); }
 .settings-note { color: var(--muted); margin: 10px 0 0; font-size: 12px; min-height: 16px; }

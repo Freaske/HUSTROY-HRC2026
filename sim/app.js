@@ -1,5 +1,12 @@
 const tracks = {
+  qual2026: ["Vòng loại 2026 (4×3 m)", "Sa bàn 4000 × 3000 mm theo CAD: Start → R175 → Đảo màu → 3 Lục giác → Bánh răng → R218 → HUST → 3 Gờ → Finish."],
+  hust_full: ["HUST đầy đủ + Gờ + Đích", "Chữ HUST khối (720 mm, ngã 3 đi thẳng + Pivot Turn 90°) → 3 gờ giảm tốc → ô Finish 300 × 300 mm."],
   hrc2026: ["Sa bàn HRC 2026", "Sa bàn 2000 × 2000 mm: 6 cua R80, vòng R500, 2 góc vuông 90° và nhánh chữ T."],
+  hust90: ["Góc 90° HUST", "Chuỗi góc vuông 90° trái/phải liên tiếp mô phỏng chữ HUST (giả lập Pivot Turn)."],
+  gear: ["Răng cưa R18.2", "Chuỗi cung răng cưa R18.2–R28.6 nối tiếp xen cung ngoài R74.4–R82.1 theo CAD."],
+  bumps: ["3 Gờ giảm tốc", "Đoạn thẳng có 3 gờ giảm tốc ngang 300 × 18 mm cách nhau 100 mm để kiểm tra giảm tốc."],
+  hexagon: ["3 Lục giác 400 mm", "Chuỗi 3 hình lục giác 400 mm nối tiếp (chờ code chọn nhánh của Phú)."],
+  invert: ["Đảo màu 350 mm", "Vùng nền đen dài 350 mm với vạch trắng giữa 18 mm (chờ code đảo bit của Phú)."],
   straight: ["Thẳng 1 m", "Đoạn thẳng từ vị trí xuất phát đến mốc cách 1 m."],
   curve: ["Cua R100", "Cua phải 90° có bán kính 100 mm và mốc sau cua."],
   corner: ["Góc nhọn", "Góc trong 60° với mốc trên đoạn ra."],
@@ -10,10 +17,11 @@ const tracks = {
 
 const elements = Object.fromEntries([
   "tracks", "track-title", "track-description", "board", "run-state", "arm-state", "play", "play-label",
-  "step", "reset", "timeline", "clock", "settings", "settings-note", "kp", "kd", "speed", "sensor-bits",
-  "left", "right", "left-meter", "right-meter", "error", "distance", "line", "stop", "checkpoint-key", "alert",
+  "step", "reset", "timeline", "clock", "settings", "settings-note", "kp", "kd", "speed", "pivot", "bump",
+  "sensor-bits", "left", "right", "left-meter", "right-meter", "error", "distance", "line", "bump-state",
+  "gear-state", "stop", "error-log", "checkpoint-key", "alert",
 ].map(id => [id, document.getElementById(id)]));
-const settingsInputs = [elements.kp, elements.kd, elements.speed];
+const settingsInputs = [elements.kp, elements.kd, elements.speed, elements.pivot, elements.bump];
 const trackButtons = [...elements.tracks.querySelectorAll("button")];
 const lights = [...elements["sensor-bits"].children];
 const ctx = elements.board.getContext("2d");
@@ -58,6 +66,22 @@ function drawSurface(track) {
   ctx.strokeStyle = "#e0e8f1";
   ctx.lineWidth = 2;
   ctx.strokeRect(24, 24, track.width - 48, track.height - 48);
+  for (const [cx, cy, angle, length, width] of (track.orientedZones || [])) {
+    ctx.save();
+    ctx.translate(cx, cy);
+    ctx.rotate(angle);
+    ctx.fillStyle = "#27384d";
+    ctx.fillRect(-length / 2, -width / 2, length, width);
+    ctx.restore();
+  }
+  ctx.lineWidth = 4;
+  ctx.strokeStyle = "#27384d";
+  for (const path of (track.thinPaths || [])) {
+    ctx.beginPath();
+    ctx.moveTo(...path[0]);
+    for (const point of path.slice(1)) ctx.lineTo(...point);
+    ctx.stroke();
+  }
   ctx.lineWidth = track.lineWidth;
   ctx.lineCap = "round";
   ctx.lineJoin = "round";
@@ -71,7 +95,45 @@ function drawSurface(track) {
   for (const [x, y, width, height] of track.zones) {
     ctx.fillStyle = "#27384d";
     ctx.fillRect(x, y, width, height);
-    drawLabel("Ô ĐÍCH · 400 × 300 mm", x + 22, y + 36, "#deebfc");
+    drawLabel(track.lightPaths && track.lightPaths.length ? "ĐẢO MÀU · 350 mm" : "Ô ĐÍCH · 400 × 300 mm",
+      x + 22, y + 36, "#deebfc");
+  }
+  for (const [cx, cy, angle, length, width] of (track.orientedZones || [])) {
+    ctx.save();
+    ctx.translate(cx, cy);
+    ctx.rotate(angle);
+    ctx.fillStyle = "#27384d";
+    ctx.fillRect(-length / 2, -width / 2, length, width);
+    ctx.restore();
+  }
+  ctx.lineWidth = 4;
+  ctx.strokeStyle = "#27384d";
+  for (const path of (track.thinPaths || [])) {
+    ctx.beginPath();
+    ctx.moveTo(...path[0]);
+    for (const point of path.slice(1)) ctx.lineTo(...point);
+    ctx.stroke();
+  }
+  ctx.lineWidth = track.lineWidth;
+  ctx.lineCap = "round";
+  ctx.lineJoin = "round";
+  ctx.strokeStyle = "#f8fafd";
+  for (const path of (track.lightPaths || [])) {
+    ctx.beginPath();
+    ctx.moveTo(...path[0]);
+    for (const point of path.slice(1)) ctx.lineTo(...point);
+    ctx.stroke();
+  }
+  for (const [x, y, width, height] of (track.bumps || [])) {
+    ctx.fillStyle = "#d97706";
+    ctx.fillRect(x, y, width, height);
+    ctx.strokeStyle = "#78350f";
+    ctx.lineWidth = 2;
+    ctx.strokeRect(x, y, width, height);
+  }
+  if (track.bumps && track.bumps.length) {
+    const [bx, by] = track.bumps[0];
+    drawLabel("3 GỜ GIẢM TỐC", bx - 10, by - 14, "#92400e");
   }
   for (const [x, y, width, height] of (track.boxes || [])) {
     ctx.fillStyle = "#ffffff";
@@ -221,7 +283,12 @@ function render() {
   elements.error.textContent = fixed.format(frame.error);
   elements.distance.textContent = `${integer.format(frame.distance)} mm`;
   elements.line.textContent = frame.line;
+  elements["bump-state"].textContent = frame.bump ? "Đang giảm tốc" : "–";
+  elements["gear-state"].textContent = frame.gear ? "Đang hãm cua" : "–";
   elements.stop.textContent = ended ? frame.stop : "–";
+  elements["error-log"].textContent = ended && !success
+    ? `t=${frame.t}ms (${Math.round(frame.x)},${Math.round(frame.y)}) BITS=${frame.bits}`
+    : "–";
   elements["checkpoint-key"].hidden = !run.track.checkpoints.length;
 }
 
@@ -268,6 +335,7 @@ async function loadTrack(track, autoplay = false) {
   if (!elements.settings.reportValidity()) return;
   const query = new URLSearchParams({
     track, kp: elements.kp.value, kd: elements.kd.value, speed: elements.speed.value,
+    pivot: elements.pivot.value, bump: elements.bump.value,
   });
   pause();
   busy = true;
@@ -315,6 +383,8 @@ async function initialize() {
     config = await readJson("/api/config");
     for (const input of settingsInputs) input.value = config[input.id];
     elements.speed.max = config.maxSpeed;
+    elements.pivot.max = config.maxSpeed;
+    elements.bump.max = config.maxSpeed;
     elements.step.textContent = `Bước +${config.stepMs} ms`;
     renderControls();
     await loadTrack(selected);

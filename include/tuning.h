@@ -6,6 +6,8 @@ struct TuningParameters {
     float kp;
     float kd;
     int speed;
+    int pivotSpeed;
+    int bumpSpeed;
     int trim;
     // L+, L-, R+, R-. Each value is a measured motor-duty floor.
     std::array<int, 4> start;

@@ -13,8 +13,9 @@
 namespace {
 constexpr float MAX_GAIN = 1000.0f;
 constexpr int MAX_TRIM = 30;
-constexpr TuningParameters defaults{PID_KP, PID_KD, BASE_SPEED, LINE_FOLLOW_STEER_TRIM,
-                                    LINE_FF_START, LINE_FF_SUSTAIN, LINE_FOLLOW_MAX_RUN_MS, MOTOR_TEST_TIMEOUT_MS};
+constexpr TuningParameters defaults{PID_KP, PID_KD, BASE_SPEED, LINE_PIVOT_PWM, LINE_BUMP_PWM,
+                                    LINE_FOLLOW_STEER_TRIM, LINE_FF_START, LINE_FF_SUSTAIN,
+                                    LINE_FOLLOW_MAX_RUN_MS, MOTOR_TEST_TIMEOUT_MS};
 constexpr bool defaultFloorsValid() {
     for (unsigned i = 0; i < 4; ++i) {
         const int limit = i % 2 == 0 ? MAX_SPEED : LINE_REVERSE_PWM_LIMIT;
@@ -64,19 +65,23 @@ bool validFloors(const std::array<int, 4>& start, const std::array<int, 4>& sust
 constexpr char NVS_NAMESPACE[] = "hustroy-test";
 // A saved profile also records the config.h defaults it was saved with. When a default
 // is changed in code (e.g. BASE_SPEED), the code value wins; the sensor calibration is kept.
-constexpr char NVS_KEY[] = "line-v5-r4";
+constexpr char NVS_KEY[] = "line-v5-r5";
 // Older layouts without the defaults record: only their sensor calibration is reused.
-constexpr const char* LEGACY_NVS_KEYS[] = {"line-v5-r3", "line-v5-r1"};
+constexpr const char* LEGACY_NVS_KEYS[] = {"line-v5-r4", "line-v5-r3", "line-v5-r1"};
 struct SavedProfile { TuningParameters tuning; TuningParameters defaultsAtSave; LineCalibration cal; uint32_t hasCal; };
 struct LegacyProfile { TuningParameters tuning; LineCalibration cal; uint32_t hasCal; };
 
 bool sameTuning(const TuningParameters& a, const TuningParameters& b) {
-    return a.kp == b.kp && a.kd == b.kd && a.speed == b.speed && a.trim == b.trim && a.start == b.start &&
+    return a.kp == b.kp && a.kd == b.kd && a.speed == b.speed &&
+           a.pivotSpeed == b.pivotSpeed && a.bumpSpeed == b.bumpSpeed &&
+           a.trim == b.trim && a.start == b.start &&
            a.sustain == b.sustain && a.limitMs == b.limitMs && a.pulseMs == b.pulseMs;
 }
 
 bool validTuning(const TuningParameters& t) {
     return validGain(t.kp) && validGain(t.kd) && t.speed > 0 && t.speed <= MAX_SPEED &&
+           t.pivotSpeed > 0 && t.pivotSpeed <= MAX_SPEED &&
+           t.bumpSpeed > 0 && t.bumpSpeed <= MAX_SPEED &&
            t.trim >= -MAX_TRIM && t.trim <= MAX_TRIM && t.limitMs >= 250 && t.limitMs <= LINE_FOLLOW_MAX_RUN_MS &&
            t.pulseMs >= 100 && t.pulseMs <= MOTOR_TEST_TIMEOUT_MS && validFloors(t.start, t.sustain);
 }
@@ -144,9 +149,9 @@ bool tuningCommand(const char* command, bool running, char* reply, std::size_t s
     const auto respond = [reply, size](const char* message) { std::snprintf(reply, size, "%s", message); };
     if (std::strcmp(command, "GET") == 0) {
         const auto& t = parameters;
-        std::snprintf(reply, size, "KP=%.9g KI=%.9g KD=%.9g SPD=%d MAX=%d TRIM=%d LIMIT=%lu PULSE=%lu "
+        std::snprintf(reply, size, "KP=%.9g KI=%.9g KD=%.9g SPD=%d MAX=%d PIVOT=%d BUMP=%d TRIM=%d LIMIT=%lu PULSE=%lu "
                       "FF=%d,%d,%d,%d/%d,%d,%d,%d",
-                      t.kp, PID_KI, t.kd, t.speed, MAX_SPEED, t.trim, t.limitMs, t.pulseMs,
+                      t.kp, PID_KI, t.kd, t.speed, MAX_SPEED, t.pivotSpeed, t.bumpSpeed, t.trim, t.limitMs, t.pulseMs,
                       t.start[0], t.start[1], t.start[2], t.start[3],
                       t.sustain[0], t.sustain[1], t.sustain[2], t.sustain[3]);
         return true;
@@ -176,9 +181,10 @@ bool tuningCommand(const char* command, bool running, char* reply, std::size_t s
         const auto length = static_cast<std::size_t>(input - command);
         return length == std::strlen(name) && std::strncmp(command, name, length) == 0;
     };
-    const bool kp = is("KP"), kd = is("KD"), speed = is("SPD"), trim = is("TRIM"),
+    const bool kp = is("KP"), kd = is("KD"), speed = is("SPD"), pivot = is("PIVOT"),
+               bump = is("BUMP"), trim = is("TRIM"),
                limit = is("LIMIT"), pulse = is("PULSE"), cal = is("CAL"), coords = is("X"), ff = is("FF");
-    if (!(kp || kd || speed || trim || limit || pulse || cal || coords || ff)) return false;
+    if (!(kp || kd || speed || pivot || bump || trim || limit || pulse || cal || coords || ff)) return false;
     if (running) { respond("ERR STOP before changing settings"); return true; }
     ++input;
     if (kp || kd) {
@@ -235,6 +241,8 @@ bool tuningCommand(const char* command, bool running, char* reply, std::size_t s
         else {
             if (trim) parameters.trim = value;
             else if (speed) parameters.speed = value;
+            else if (pivot) parameters.pivotSpeed = value;
+            else if (bump) parameters.bumpSpeed = value;
             else if (limit) parameters.limitMs = value;
             else parameters.pulseMs = value;
             respond("OK setting");

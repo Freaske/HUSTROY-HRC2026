@@ -18,7 +18,7 @@ FIXTURE = dict(zip(
     [18, 19, 21, 22, 23, 25, 26],
 ))
 # Logic/integration expectations (ramp timing, exact duties) assume SPD 60 and no motor dead band.
-IDEAL_MOTOR = {"BASE_SPEED": "60", "LINE_FF_START": "{{0,0,0,0}}", "LINE_FF_SUSTAIN": "{{0,0,0,0}}"}
+IDEAL_MOTOR = {"BASE_SPEED": "60", "LINE_PIVOT_PWM": "60", "LINE_FF_START": "{{0,0,0,0}}", "LINE_FF_SUSTAIN": "{{0,0,0,0}}"}
 
 
 def configure(changes):

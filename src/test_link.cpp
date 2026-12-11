@@ -31,7 +31,7 @@ void execute(const char* command, unsigned long now, LogLine& reply) {
 
     const char* message = "ERR unknown command; use HELP";
     if (std::strcmp(command, "HELP") == 0) {
-        message = "GET | KP=1.2 | KD=6 | SPD=120 | SAVE | AUTO | MODE SENSOR_TEST | MODE LINE_FOLLOW | ARM | GO | STOP | DISARM";
+        message = "GET | KP=1.2 | KD=6 | SPD=120 | PIVOT=130 | BUMP=105 | SAVE | AUTO | MODE SENSOR_TEST | MODE LINE_FOLLOW | ARM | GO | STOP | DISARM";
     } else if (autoCommand) {
         if (status.running) message = "ERR STOP before AUTO";
         else {
@@ -70,10 +70,11 @@ void publishLog(unsigned long now) {
     const auto& bits = status.sensors.active;
     LogLine line{};
     std::snprintf(line.text, sizeof(line.text),
-                  "t=%lu MODE=%s RUN=%d ARM=%d LINE=%s BITS=%d%d%d%d%d e=%.2f PWM_L=%d PWM_R=%d STOP=%s",
+                  "t=%lu MODE=%s RUN=%d ARM=%d LINE=%s BITS=%d%d%d%d%d e=%.2f PWM_L=%d PWM_R=%d BUMP=%d GEAR=%d STOP=%s",
                   now, modeName(status.mode), status.running, status.armed, lineStateName(status.sensors.state),
                   bits[0], bits[1], bits[2], bits[3], bits[4], status.error,
-                  status.leftCommand, status.rightCommand, status.running ? "-" : status.stopReason);
+                  status.leftCommand, status.rightCommand, status.bumpActive ? 1 : 0,
+                  status.gearActive ? 1 : 0, status.running ? "-" : status.stopReason);
     xQueueOverwrite(latestLog, &line);
 }
 

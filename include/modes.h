@@ -16,6 +16,8 @@ struct RobotStatus {
     int rightCommand = 0;
     float error = 0;
     float correction = 0;
+    bool bumpActive = false;
+    bool gearActive = false;
     SensorFrame sensors;
     const char* stopReason = "STARTUP";
 };

@@ -1,5 +1,6 @@
 #pragma once
 #include <algorithm>
+#include "hrc_course.h"
 
 void runPureLogicChecks() {
     const auto pattern = [](const std::string& bits) {
@@ -105,6 +106,8 @@ void runPureLogicChecks() {
     assert(mixForwardSpeeds(50, 1000, 150).left == 150);
     assert(mixForwardSpeeds(50, 1000, 150).right == 0);
     assert(!mixForwardSpeeds(50, std::numeric_limits<float>::quiet_NaN(), 150).valid);
+    assert(hrc::qual2026::segmentCount > 0 && hrc::qual2026::totalLengthMm() > 5000.0);
+    assert(std::string(hrc::courseZoneName(hrc::CourseZone::Gear)) == "GEAR");
 }
 
 void runLineV5LogicChecks() {
@@ -201,12 +204,12 @@ void runLineV5LogicChecks() {
         const auto blank = digitalSample({0,0,0,0,0});
         digitalTick(leftEdge); // One trustworthy outer pair is enough to remember the bend.
         result = digitalTick(blank);
-        assert(result.state == FollowState::Search && result.left == LINE_LEFT_INNER_PWM && result.right > result.left);
+        assert(result.state == FollowState::Search && result.left < 0 && result.right > 0);
         const unsigned lostAt = digitalNow;
         while (digitalNow - lostAt <= LINE_PRIMARY_SEARCH_US) result = digitalTick(blank);
-        assert(result.left == LINE_LEFT_INNER_PWM && result.right > result.left);
+        assert(result.left < 0 && result.right > 0);
         while (digitalNow - lostAt <= LINE_DO_EDGE_SEARCH_US) result = digitalTick(blank);
-        assert(result.left > 0 && result.right < 0); // Secondary search can still reverse the right wheel.
+        assert(result.left > 0 && result.right < 0); // Secondary search reverses in the opposite direction.
 
         digitalTick(leftEdge);
         digitalTick(rightEdge);
@@ -319,9 +322,10 @@ void runLineV5LogicChecks() {
             const auto obs = digitalSample(pat);
             for (int i = 0; i < 10; ++i) {
                 result = floorTick(obs);
-                assert(result.left >= 0);
-                assert(result.right > result.left);
+                assert(result.right >= 0);
+                if (i > 0) assert(result.right > 0 && result.right > result.left);
             }
+            if (pat[0] && pat[1] && pat[2] && pat[3]) assert(result.left < 0);
         }
         const std::array<std::array<int, SENSOR_COUNT>, 3> rightPatterns{{
             {0,0,0,1,0}, {0,0,0,0,1}, {0,1,1,1,1}
@@ -331,11 +335,12 @@ void runLineV5LogicChecks() {
             for (int i = 0; i < 10; ++i) {
                 result = floorTick(obs);
                 assert(result.left >= 0);
-                assert(result.left > result.right);
+                if (i > 0) assert(result.left > 0 && result.left > result.right);
             }
+            if (pat[1] && pat[2] && pat[3] && pat[4]) assert(result.right < 0);
         }
 
-        // 4. High-speed curve braking (SPD=170)
+        // 4. High-speed curve braking + symmetric pivot reversal (SPD=170)
         auto fastSettings = floorSettings;
         fastSettings.speed = 170;
         LineFollower fastFollow;
@@ -347,15 +352,21 @@ void runLineV5LogicChecks() {
         for (int i = 0; i < 55; ++i) result = fastTick(centerDigital);
         assert(result.base > 120.0f);
         result = fastTick(digitalSample({1,0,0,0,0}));
-        assert(result.base <= 40.0f && result.left == LINE_LEFT_INNER_PWM && result.right > result.left);
+        assert(result.base <= 40.0f && result.left <= 0 && result.right > result.left);
+        result = fastTick(digitalSample({1,0,0,0,0}));
+        assert(result.left < 0 && result.right > 0);
         for (int i = 0; i < 55; ++i) result = fastTick(centerDigital);
         assert(result.base > 120.0f);
         result = fastTick(digitalSample({0,0,0,0,1}));
         assert(result.base <= 40.0f && result.left > result.right && result.right <= 0);
+        result = fastTick(digitalSample({0,0,0,0,1}));
+        assert(result.left > 0 && result.right < 0);
         for (int i = 0; i < 55; ++i) result = fastTick(centerDigital);
         assert(result.base > 120.0f);
         result = fastTick(digitalSample({1,1,1,1,0}));
-        assert(result.base <= 28.0f && result.left == LINE_LEFT_INNER_PWM && result.right > result.left);
+        assert(result.base <= 28.0f && result.left <= 0 && result.right > result.left);
+        result = fastTick(digitalSample({1,1,1,1,0}));
+        assert(result.left < 0 && result.right > 0);
 
         // At SPD 150, brake on the first center + adjacent eye after a boosted straight.
         for (const auto& shoulder : {digitalSample({0,1,1,0,0}), digitalSample({0,0,1,1,0})}) {
@@ -398,7 +409,7 @@ void runLineV5LogicChecks() {
         result = straightTick(digitalSample({0,1,0,0,0}));
         assert(result.base <= 75.0f && result.right > result.left);
         result = straightTick(digitalSample({1,0,0,0,0}));
-        assert(result.base <= 42.0f && result.left == LINE_LEFT_INNER_PWM && result.right > result.left);
+        assert(result.base <= 42.0f && result.left <= 0 && result.right > result.left);
 
         // 8. Center integral bleed-off on straightaways
         LineFollower bleedFollow;
@@ -415,6 +426,8 @@ void runLineV5LogicChecks() {
         // 9. HRC2026-c11 SPD=125 profile: boost to 150, wider 25 ms dead-zone bridge, R500 rolling, branch vs corners
         auto hrcSettings = floorSettings;
         hrcSettings.speed = 125;
+        hrcSettings.pivotSpeed = 130;
+        hrcSettings.bumpSpeed = LINE_BUMP_PWM;
         hrcSettings.kp = PID_KP;
         hrcSettings.kd = PID_KD;
         hrcSettings.trim = LINE_FOLLOW_STEER_TRIM;
@@ -438,33 +451,36 @@ void runLineV5LogicChecks() {
         // R500 smooth curve (00010): keeps both wheels rolling faster instead of hard inner cut
         for (int i = 0; i < 20; ++i) result = hrcTick(digitalSample({0,0,0,1,0}));
         assert(result.base >= 95.0f && result.left > result.right && result.right > 0);
-        // T-junction: 00111 and 01111 hold straight for < 180 ms and return cleanly to Tracking on 00100
+        // T-junction: 00111 and 01111 hold straight during LINE_CORNER_PROBE_US and return cleanly to Tracking on 00100
         for (int i = 0; i < 30; ++i) result = hrcTick(centerDigital);
-        for (int i = 0; i < 28; ++i) {
+        for (int i = 0; i < 10; ++i) {
             const auto branchSample = (i % 2 == 0) ? digitalSample({0,0,1,1,1}) : digitalSample({0,1,1,1,1});
             result = hrcTick(branchSample);
             assert(result.state == FollowState::Tracking && result.left == result.right && result.right >= 85);
         }
         result = hrcTick(centerDigital);
         assert(result.state == FollowState::Tracking);
-        // Left 90-degree corner: 11100 turns left immediately (not treated as a straight T-junction)
+        // Left 90-degree corner: 11100 5 ticks -> blank enters symmetric left Pivot Turn
+        for (int i = 0; i < 30; ++i) result = hrcTick(centerDigital);
+        for (int i = 0; i < 5; ++i) result = hrcTick(digitalSample({1,1,1,0,0}));
+        for (int i = 0; i < 4; ++i) result = hrcTick(blank);
+        assert(result.state == FollowState::Search && result.left <= -95 && result.right >= 115);
+        // After a right sharp corner latch, a clean left overshoot 11000 steers LEFT symmetrically
         for (int i = 0; i < 15; ++i) result = hrcTick(centerDigital);
-        result = hrcTick(digitalSample({1,1,1,0,0}));
-        assert(result.left == LINE_LEFT_INNER_PWM && result.right >= 185);
-        // After a right sharp corner latch, a clean left overshoot 11000 steers LEFT (never inverted right)
-        for (int i = 0; i < 15; ++i) result = hrcTick(centerDigital);
-        for (int i = 0; i < 40; ++i) result = hrcTick(digitalSample({0,1,1,1,1})); // Exhaust probe hold -> latch right
-        assert(result.base <= 82.0f && result.left >= 135 && result.left <= 165 && result.right == 0);
+        for (int i = 0; i < 20; ++i) result = hrcTick(digitalSample({0,1,1,1,1})); // Immediate right sharp pivot
+        assert(result.base <= 30.0f && result.left >= 110 && result.right <= -60);
         result = hrcTick(digitalSample({1,1,0,0,0}));
-        assert(result.left == LINE_LEFT_INNER_PWM && result.right > result.left);
+        assert(result.left <= 0 && result.right >= 0); // Neutral sign-reversal tick when flipping both wheels
+        result = hrcTick(digitalSample({1,1,0,0,0}));
+        assert(result.left < 0 && result.right > 0);
         // 90-degree corner: 00111 5 ticks -> blank enters controlled right Search
         for (int i = 0; i < 30; ++i) result = hrcTick(centerDigital);
         for (int i = 0; i < 5; ++i) {
             result = hrcTick(digitalSample({0,0,1,1,1}));
         }
         for (int i = 0; i < 4; ++i) result = hrcTick(blank);
-        assert(result.state == FollowState::Search && result.left >= 115 && result.left <= 135 &&
-               result.right <= -95 && result.right >= -115);
+        assert(result.state == FollowState::Search && result.left >= 115 && result.left <= 165 &&
+               result.right <= -95 && result.right >= -145);
         // Fast sweep S5 -> S3 -> S3 during Search coasts on ticks 1-2 and confirms Recover on tick 3
         result = hrcTick(digitalSample({0,0,0,0,1}));
         assert(result.state == FollowState::Recover && result.left == 0 && result.right == 0);
@@ -478,7 +494,7 @@ void runLineV5LogicChecks() {
         assert(result.right > result.left && result.left >= 65 && result.right >= 120);
         for (int i = 0; i < 20; ++i) result = hrcTick(centerDigital);
         result = hrcTick(leftInner);
-        assert(result.right > result.left && result.left >= LINE_LEFT_INNER_PWM && result.right >= 120);
+        assert(result.right > result.left && result.left >= 0 && result.right >= 120);
         // At BASE_SPEED=150, 01000 also rolls both wheels smoothly without snapping inner wheel to 5
         LineFollower fastStraight;
         auto fast150 = hrcSettings;
@@ -707,6 +723,108 @@ void runLineV5LogicChecks() {
         bNow += LINE_PERIOD_US;
         bOut = boxFarEdge.update(digitalSample({1,1,1,1,1}), hrcSettings, bNow, LINE_PERIOD_US);
         assert(bOut.fault && std::string(bOut.fault) == "FINISH_BOX");
+
+        // 13. Symmetric Pivot Turn scaling with PIVOT= (95 vs 140)
+        for (const int pivotVal : {95, 140}) {
+            auto pSettings = settings; // ideal zero-deadband motor
+            pSettings.speed = 170;
+            pSettings.pivotSpeed = pivotVal;
+            LineFollower leftPivotFollow, rightPivotFollow;
+            unsigned pTime = 0;
+            FollowOutput lRes, rRes;
+            pTime += LINE_PERIOD_US;
+            leftPivotFollow.update(digitalSample({1,0,0,0,0}), pSettings, pTime, LINE_PERIOD_US);
+            rightPivotFollow.update(digitalSample({0,0,0,0,1}), pSettings, pTime, LINE_PERIOD_US);
+            for (int i = 0; i < 3; ++i) {
+                pTime += LINE_PERIOD_US;
+                lRes = leftPivotFollow.update(blank, pSettings, pTime, LINE_PERIOD_US);
+                rRes = rightPivotFollow.update(blank, pSettings, pTime, LINE_PERIOD_US);
+            }
+            assert(lRes.state == FollowState::Search && rRes.state == FollowState::Search);
+            assert(lRes.left == -pivotVal && lRes.right == pivotVal);
+            assert(rRes.left == pivotVal && rRes.right == -pivotVal);
+        }
+
+        // 14. Speed-bump slowdown: 3 transverse 11111 pulses trigger BUMP slowdown without faulting,
+        // expire after LINE_BUMP_HOLD_US, while prolonged 11111 still faults with LINE_AMBIGUOUS.
+        auto bumpSettings = hrcSettings;
+        bumpSettings.speed = 170;
+        bumpSettings.bumpSpeed = 105;
+        bumpSettings.trim = 0;
+        LineFollower bumpFollow;
+        unsigned bumpNow = 0;
+        const auto bumpTick = [&](const LineObservation& obs) {
+            bumpNow += LINE_PERIOD_US;
+            return bumpFollow.update(obs, bumpSettings, bumpNow, LINE_PERIOD_US);
+        };
+        for (int i = 0; i < 70; ++i) result = bumpTick(centerDigital); // 350 ms straight (> boost delay)
+        assert(!result.fault && !result.bumpActive && result.base > 150.0f);
+        for (int bump = 0; bump < 3; ++bump) {
+            for (int i = 0; i < 5; ++i) { // 25 ms bump pulse (< LINE_BUMP_CROSS_US)
+                result = bumpTick(digitalSample({1,1,1,1,1}));
+                assert(!result.fault && result.bumpActive && result.left == result.right && result.left > 0);
+            }
+            for (int i = 0; i < 40; ++i) { // 200 ms between bumps
+                result = bumpTick(centerDigital);
+                assert(!result.fault && result.bumpActive);
+            }
+            assert(result.base <= bumpSettings.bumpSpeed + 0.5f && result.left <= bumpSettings.bumpSpeed);
+        }
+        for (unsigned i = 0; i <= LINE_BUMP_HOLD_US / LINE_PERIOD_US + 5; ++i) {
+            result = bumpTick(centerDigital);
+        }
+        assert(!result.fault && !result.bumpActive && result.base > bumpSettings.bumpSpeed + 10.0f);
+        for (unsigned i = 0; i < (LINE_BUMP_CROSS_US + LINE_AMBIGUITY_LIMIT_US) / LINE_PERIOD_US + 5 && !result.fault; ++i) {
+            result = bumpTick(digitalSample({1,1,1,1,1}));
+        }
+        assert(result.fault && std::string(result.fault) == "LINE_AMBIGUOUS");
+
+        // 15. Gear-teeth auto-recognition: alternating sharp edges activate gearActive and cap lobe speed,
+        // then >= LINE_GEAR_EXIT_STRAIGHT_US on center straight clears gearActive.
+        auto gearSettings = hrcSettings;
+        gearSettings.speed = 170;
+        gearSettings.pivotSpeed = 130;
+        gearSettings.trim = 0;
+        LineFollower gearFollow;
+        unsigned gearNow = 0;
+        const auto gearTick = [&](const LineObservation& obs) {
+            gearNow += LINE_PERIOD_US;
+            return gearFollow.update(obs, gearSettings, gearNow, LINE_PERIOD_US);
+        };
+        for (int i = 0; i < 10; ++i) result = gearTick(digitalSample({1,0,0,0,0}));
+        assert(!result.gearActive);
+        for (int i = 0; i < 10; ++i) result = gearTick(digitalSample({0,0,0,0,1}));
+        for (int i = 0; i < 10; ++i) result = gearTick(digitalSample({1,0,0,0,0}));
+        assert(!result.fault && result.gearActive);
+        for (int i = 0; i < 10; ++i) result = gearTick(digitalSample({0,0,0,1,0}));
+        assert(result.gearActive && result.base <= std::max(85.0f, gearSettings.pivotSpeed * 0.85f) + 0.5f);
+        for (unsigned i = 0; i <= LINE_GEAR_EXIT_STRAIGHT_US / LINE_PERIOD_US + 15; ++i) {
+            result = gearTick(centerDigital);
+        }
+        assert(!result.fault && !result.gearActive && result.base > 120.0f);
+
+        // 16. 3-bump Finish Box arming: after 3 distinct speed bumps + clean approach,
+        // crossing a 3.5 mm border and entering white Finish Box stops cleanly with FINISH_BOX.
+        LineFollower bumpFinish;
+        unsigned bfNow = 0;
+        const auto bfTick = [&](const LineObservation& obs) {
+            bfNow += LINE_PERIOD_US;
+            return bumpFinish.update(obs, bumpSettings, bfNow, LINE_PERIOD_US);
+        };
+        for (int i = 0; i < 60; ++i) bfTick(centerDigital);
+        for (int b = 0; b < 3; ++b) {
+            for (int i = 0; i < 5; ++i) bfTick(digitalSample({1,1,1,1,1}));
+            for (int i = 0; i < 40; ++i) bfTick(centerDigital);
+        }
+        for (int i = 0; i < 2; ++i) {
+            result = bfTick(digitalSample({1,1,1,1,1}));
+            assert(!result.fault && result.state == FollowState::Tracking && result.left > 0 && result.right > 0);
+        }
+        result = {};
+        for (unsigned i = 0; i < (LINE_FINISH_BOX_BLANK_US / LINE_PERIOD_US) + 5 && !result.fault; ++i) {
+            result = bfTick(blank);
+        }
+        assert(result.fault && std::string(result.fault) == "FINISH_BOX");
     }
 }
 
@@ -861,11 +979,15 @@ void runSystemChecks(const std::string& scenario) {
         assert(Serial.output.find("LINE_CFG FW=") != std::string::npos);
         assert(Serial.output.find("LINE_CAL INVERT=") != std::string::npos);
         send("STOP\n"); expectStopped();
-        send("SPD=50\nTRIM=0\nKP=nan\nKD=-1\nGET\nCAL?\n");
-        assert(tuningParameters().speed == 50 && tuningParameters().kp == 20 && tuningParameters().kd == 0);
+        send("SPD=50\nPIVOT=120\nBUMP=95\nTRIM=0\nKP=nan\nKD=-1\nPIVOT=0\nBUMP=999\nGET\nCAL?\n");
+        assert(tuningParameters().speed == 50 && tuningParameters().pivotSpeed == 120 &&
+               tuningParameters().bumpSpeed == 95 && tuningParameters().kp == 20 && tuningParameters().kd == 0);
         assert(Serial.output.find("KP=20 KI=") != std::string::npos &&
-               Serial.output.find("KD=0 SPD=50 MAX=") != std::string::npos);
+               Serial.output.find("KD=0 SPD=50 MAX=") != std::string::npos &&
+               Serial.output.find("PIVOT=120 BUMP=95") != std::string::npos);
         startFollow();
+        send("PIVOT=140\nBUMP=80\n");
+        assert(tuningParameters().pivotSpeed == 120 && tuningParameters().bumpSpeed == 95);
         send("!\n"); expectStopped();
         return;
     }
@@ -1020,8 +1142,9 @@ void runSystemChecks(const std::string& scenario) {
         startFollow();
         checkSteer(bits, direction);
         const auto& robot = modesStatus();
+        assert(robot.leftCommand * robot.rightCommand < 0);
         if (direction < 0) {
-            assert(robot.leftCommand == LINE_LEFT_INNER_PWM && robot.rightCommand > robot.leftCommand);
+            assert(robot.leftCommand < 0 && robot.leftCommand >= -LINE_REVERSE_PWM_LIMIT && robot.rightCommand > 0);
         } else {
             assert(robot.leftCommand > 0 && robot.rightCommand < 0 && robot.rightCommand >= -LINE_REVERSE_PWM_LIMIT);
         }
@@ -1078,8 +1201,8 @@ void runSystemChecks(const std::string& scenario) {
         setPattern(direction < 0 ? "01000" : "00010"); followTick(); followTick();
         setPattern("00100"); followTick();
         setPattern("00000"); for (unsigned i = 0; i < (LINE_DO_CENTER_GAP_BRIDGE_US / LINE_PERIOD_US) + 3; ++i) followTick();
-        const int search = std::min(tuningParameters().speed, LINE_SEARCH_PWM_LIMIT);
-        if (direction * rightSign < 0) expectSpeeds(LINE_LEFT_INNER_PWM, search);
+        const int search = std::min(tuningParameters().pivotSpeed, LINE_SEARCH_PWM_LIMIT);
+        if (direction * rightSign < 0) expectSpeeds(-search, search);
         else expectSpeeds(search, -search);
         setPattern("00100"); followTick();
         expectStopped();

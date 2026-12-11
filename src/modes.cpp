@@ -324,7 +324,7 @@ void printHelp() {
     logLine(AUTO_LINE_MODE ?
             "AUTO: auto line follow (runs whenever a centered line is seen). BOOT press = off/on, any key = off." :
             "BOOT button while stopped: press+release = LINE_FOLLOW, ARM, countdown, GO. Press again = stop.");
-    logLine("TUNING while stopped: KP= | KD= | SPD= | TRIM= | LIMIT= | PULSE= | FF= | X= | CAL? | GET | SAVE");
+    logLine("TUNING while stopped: KP= | KD= | SPD= | PIVOT= | BUMP= | TRIM= | LIMIT= | PULSE= | FF= | X= | CAL? | GET | SAVE");
     logLine("TRACE=1/0 enables/disables 50 Hz samples. LAST shows latest run.");
     logf("Duty range -%d..%d/255, manual timeout=%lu ms, RUN limit=%lu ms.\n",
                   MAX_SPEED, MAX_SPEED, MOTOR_TEST_TIMEOUT_MS, LINE_FOLLOW_MAX_RUN_MS);
@@ -713,6 +713,8 @@ void modesStop(const char* reason) {
     status.running = false;
     status.leftCommand = status.rightCommand = 0;
     status.error = status.correction = 0;
+    status.bumpActive = false;
+    status.gearActive = false;
     status.stopReason = reason;
     validSamples = 0;
     if (wasRunning && status.mode == RobotMode::LINE_FOLLOW) {
@@ -901,6 +903,8 @@ void modesUpdate(unsigned long now) {
             status.correction = followOutput.correction;
             status.leftCommand = followOutput.left;
             status.rightCommand = followOutput.right;
+            status.bumpActive = followOutput.bumpActive;
+            status.gearActive = followOutput.gearActive;
             stats.record(observation, followOutput);
             if (static_cast<unsigned>(micros()) - sampled >= LINE_STALE_US) followOutput.fault = "STALE_CONTROL";
             if (!followOutput.fault) setMotorSpeeds(status.leftCommand, status.rightCommand);
