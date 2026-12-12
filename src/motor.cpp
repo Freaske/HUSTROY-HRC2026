@@ -51,6 +51,7 @@ static_assert(!MOTOR_HARDWARE_ENABLED, "Re-audit GPIO policy for this ESP32 vari
 
 bool initAttempted = false;
 bool ready = false;
+bool braking = false;
 
 // Giới hạn tốc độ trong khoảng [-MAX_SPEED, MAX_SPEED].
 int clampSpeed(int speed) {
@@ -75,6 +76,7 @@ bool writeChannel(int pwm, int in1, int in2, int speed) {
 void latchPwmFault() {
     digitalWrite(MOTOR_STBY_PIN, LOW);
     ready = false;  // No automatic restart after a failed PWM operation.
+    braking = false;
     Serial.println("ERROR: PWM failure; STBY LOW. Fix cause and reset ESP32.");
 }
 }  // namespace
@@ -127,6 +129,7 @@ namespace {
 // quy ước trái/phải = kênh A/B. Cả hai bằng 0 thì dừng hẳn.
 void driveMotors(int leftSpeed, int rightSpeed) {
     if (!ready) return;
+    braking = false;
     if (leftSpeed == 0 && rightSpeed == 0) {
         motorStop();
         return;
@@ -168,6 +171,7 @@ void motorForward(int speed) {
 // Dừng cả hai motor ngay: STBY LOW, PWM = 0, mọi chân IN = LOW (thả trôi,
 // không phanh). Nếu ghi PWM lỗi thì khóa driver.
 void motorStop() {
+    braking = false;
     if (!ready) return;
     digitalWrite(MOTOR_STBY_PIN, LOW);  // Immediate electrical coast, not brake.
     const bool stoppedA = ledcWrite(MOTOR_PWMA_PIN, 0);
@@ -177,4 +181,26 @@ void motorStop() {
     digitalWrite(MOTOR_BIN1_PIN, LOW);
     digitalWrite(MOTOR_BIN2_PIN, LOW);
     if (!stoppedA || !stoppedB) latchPwmFault();
+}
+
+// Phanh điện Short Brake: IN1=IN2=HIGH với PWM=255 và STBY=HIGH (cầu H nối tắt
+// hai cực động cơ để triệt tiêu quán tính nhanh trước khi nhả về STBY=LOW).
+void motorShortBrake() {
+    if (!ready) return;
+    digitalWrite(MOTOR_STBY_PIN, LOW);
+    if (!ledcWrite(MOTOR_PWMA_PIN, MOTOR_PWM_MAX) ||
+        !ledcWrite(MOTOR_PWMB_PIN, MOTOR_PWM_MAX)) {
+        latchPwmFault();
+        return;
+    }
+    digitalWrite(MOTOR_AIN1_PIN, HIGH);
+    digitalWrite(MOTOR_AIN2_PIN, HIGH);
+    digitalWrite(MOTOR_BIN1_PIN, HIGH);
+    digitalWrite(MOTOR_BIN2_PIN, HIGH);
+    digitalWrite(MOTOR_STBY_PIN, HIGH);
+    braking = true;
+}
+
+bool motorIsBraking() {
+    return braking;
 }

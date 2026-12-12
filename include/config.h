@@ -49,6 +49,7 @@ constexpr uint8_t MOTOR_PWM_BITS = 8;
 constexpr int MOTOR_PWM_MAX = (1 << MOTOR_PWM_BITS) - 1;
 constexpr uint32_t MOTOR_PWM_FREQUENCY_HZ = 20000;
 constexpr unsigned long MOTOR_TEST_TIMEOUT_MS = 10000; // User-requested manual pulse: 10 seconds.
+constexpr unsigned long MOTOR_SHORT_BRAKE_MS = 250;
 constexpr int RIGHT_LINE_TEST_PWM = 170;
 constexpr unsigned long RIGHT_LINE_TEST_MAX_RUN_MS = 10000;
 constexpr uint32_t SERIAL_BAUD = 115200;
@@ -58,6 +59,8 @@ static_assert(MAX_SPEED > 0 && MAX_SPEED <= MOTOR_PWM_MAX, "MAX_SPEED must be 1.
 static_assert(BASE_SPEED >= 0 && BASE_SPEED <= MAX_SPEED, "BASE_SPEED exceeds limit");
 static_assert(MOTOR_TEST_TIMEOUT_MS > 0 && MOTOR_TEST_TIMEOUT_MS <= 10000,
               "Bench test timeout must be 1..10000 ms");
+static_assert(MOTOR_SHORT_BRAKE_MS >= 50 && MOTOR_SHORT_BRAKE_MS <= 1000,
+              "Short brake duration must be 50..1000 ms");
 static_assert(RIGHT_LINE_TEST_PWM > 0 && RIGHT_LINE_TEST_PWM <= MOTOR_PWM_MAX,
               "Right line test duty must be 1..255");
 static_assert(RIGHT_LINE_TEST_MAX_RUN_MS > 0 && RIGHT_LINE_TEST_MAX_RUN_MS <= 10000,
@@ -117,15 +120,7 @@ constexpr int LINE_STRAIGHT_BOOST_PWM = 20;
 constexpr float LINE_STRAIGHT_BOOST_RATE = 150.0f;
 constexpr unsigned LINE_FINISH_MARKER_MIN_RUN_US = 4000000;
 constexpr float LINE_FINISH_MARKER_MIN_TRAVEL = 220.0f;
-constexpr unsigned LINE_FINISH_MARKER_US = 60000;
-constexpr int LINE_PIVOT_PWM = 130;             // Tốc độ cua 90° / bánh răng R18.2 (PIVOT=).
-constexpr int LINE_BUMP_PWM = 105;              // Tốc độ giảm khi leo 3 gờ giảm tốc (BUMP=).
-constexpr unsigned LINE_BUMP_HOLD_US = 1200000; // Giữ tốc độ leo gờ 1.2 s (qua cả 3 gờ cách 100 mm).
-constexpr unsigned LINE_BUMP_CROSS_US = 50000;  // Vượt xung 11111 ngắn <= 50 ms khi qua gờ 18 mm.
-constexpr unsigned LINE_CORNER_PROBE_US = 55000;// Quá độ ngắn qua mép 18 mm để tách ngã ba T khỏi góc 90°.
-constexpr unsigned LINE_GEAR_FLIP_WINDOW_US = 700000; // Cửa sổ 0.7 s nhận biết đảo chiều cua liên tiếp.
-constexpr unsigned LINE_GEAR_HOLD_US = 1200000;       // Giữ chế độ bánh răng 1.2 s sau mỗi nhịp đảo cua.
-constexpr unsigned LINE_GEAR_EXIT_STRAIGHT_US = 300000; // Ra đoạn thẳng êm 0.3 s thì thoát chế độ bánh răng.
+constexpr unsigned LINE_FINISH_MARKER_US = 35000;
 constexpr unsigned LINE_FINISH_BOX_MIN_RUN_US = 6000000;
 constexpr float LINE_FINISH_BOX_MIN_TRAVEL = 340.0f;
 constexpr unsigned LINE_FINISH_BOX_APPROACH_US = 220000;
@@ -210,18 +205,6 @@ static_assert(LINE_FINISH_MARKER_US > 0 && LINE_FINISH_MARKER_US <= LINE_AMBIGUI
               LINE_FINISH_BOX_DECEL_US < LINE_FINISH_BOX_BLANK_US &&
               LINE_FINISH_BOX_BLANK_US < LINE_LOSS_LIMIT_US,
               "Invalid finish zone timing settings");
-static_assert(LINE_PIVOT_PWM > 0 && LINE_PIVOT_PWM <= LINE_SEARCH_PWM_LIMIT && LINE_PIVOT_PWM <= MAX_SPEED,
-              "Invalid LINE_PIVOT_PWM");
-static_assert(LINE_BUMP_PWM > 0 && LINE_BUMP_PWM <= MAX_SPEED, "Invalid LINE_BUMP_PWM");
-static_assert(LINE_BUMP_HOLD_US >= 300000 && LINE_BUMP_CROSS_US > 0 &&
-              LINE_BUMP_CROSS_US < LINE_FINISH_MARKER_US &&
-              LINE_BUMP_CROSS_US < LINE_AMBIGUITY_LIMIT_US,
-              "Invalid speed bump timing settings");
-static_assert(LINE_CORNER_PROBE_US > 0 && LINE_CORNER_PROBE_US <= 150000,
-              "Invalid corner probe timing");
-static_assert(LINE_GEAR_FLIP_WINDOW_US >= 200000 && LINE_GEAR_HOLD_US >= 400000 &&
-              LINE_GEAR_EXIT_STRAIGHT_US >= 100000,
-              "Invalid gear detection timing settings");
 static_assert(LINE_LEFT_INNER_PWM > 0 && LINE_LEFT_INNER_PWM < LINE_SEARCH_PWM_LIMIT &&
               LINE_LEFT_INNER_PWM < MAX_SPEED, "Inner wheel duty must leave room for the outside wheel");
 static_assert(LINE_FOLLOW_STEER_TRIM >= -30 && LINE_FOLLOW_STEER_TRIM <= 30,

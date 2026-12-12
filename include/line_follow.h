@@ -4,6 +4,21 @@
 #include "sensors.h"
 #include "tuning.h"
 
+// M2 competition line-following constants (defined here rather than config.h).
+constexpr unsigned LINE_BRANCH_FILTER_US = 45000;
+constexpr unsigned LINE_BRANCH_PROBE_MAX_US = 150000;
+constexpr unsigned LINE_BRANCH_IGNORE_US = 160000;
+constexpr unsigned LINE_BRANCH_CORNER_WINDOW_US = 120000;
+constexpr bool LINE_HEX_PREFER_RIGHT = true;
+constexpr unsigned LINE_HEX_COMMIT_MAX_US = 250000;
+constexpr unsigned LINE_INVERTED_BLANK_EXIT_US = 30000;
+constexpr unsigned LINE_CURVE_GAP_ARM_US = 80000;
+constexpr unsigned LINE_CURVE_GAP_BRIDGE_US = 110000;
+constexpr unsigned LINE_CURVE_GAP_RECENT_US = 250000;
+constexpr unsigned LINE_FINISH_APPROACH_LATCH_US = 800000;
+constexpr unsigned LINE_SPEED_BUMP_MAX_BARS = 4;
+constexpr float LINE_FINISH_BOX_TARGET_MM = 200.0f;
+
 struct LineCalibration {
     std::array<int, SENSOR_COUNT> white;
     std::array<int, SENSOR_COUNT> black;
@@ -29,6 +44,9 @@ struct LineObservation {
     std::array<float, SENSOR_COUNT> strength{};
     std::array<bool, SENSOR_COUNT> black{};
     unsigned blackCount = 0;
+    unsigned clusterCount = 0;
+    float leftClusterPos = 0;
+    float rightClusterPos = 0;
     LineReading reading = LineReading::Invalid;
     float position = 0;
     float confidence = 0;
@@ -52,8 +70,6 @@ struct FollowOutput {
     float d = 0;
     float base = 0;
     float correction = 0;
-    bool bumpActive = false;
-    bool gearActive = false;
     int left = 0;
     int right = 0;
 };
@@ -75,7 +91,8 @@ private:
     unsigned mapValidSamples_ = 0;
     int wheelDuty(float request, unsigned wheel, unsigned nowUs, const TuningParameters& settings);
     void recordTravel(const FollowOutput& output, float dt, const TuningParameters& settings);
-    void updateCourseStage(const LineObservation& line, const FollowOutput& output, unsigned dtUs);
+    void updateCourseStage(const LineObservation& line, const FollowOutput& output,
+                           unsigned dtUs, const TuningParameters& settings);
     FollowOutput drive(FollowOutput output, float steering, int reverseLimit,
                       unsigned nowUs, const TuningParameters& settings);
 
@@ -90,6 +107,7 @@ private:
     bool ambiguity_ = false;
     bool reverseAtEdge_ = false;
     bool lastOuter_ = false;
+    bool lastSharpCorner_ = false;
     bool gapBridging_ = false;
     bool hasValidHistory_ = false;
     unsigned interruptedAt_ = 0;
@@ -105,34 +123,48 @@ private:
     unsigned cornerLatchAt_ = 0;
     int pendingBranchDir_ = 0;
     unsigned pendingBranchAt_ = 0;
+    unsigned pendingCenterClearUs_ = 0;
+    bool pendingBranchContiguous_ = false;
+    int ignoredBranchDir_ = 0;
+    unsigned ignoredBranchAt_ = 0;
+    bool branchCommitActive_ = false;
+    int branchCommitSide_ = 0;
+    unsigned branchCommitStartedAt_ = 0;
+    bool invertedZoneActive_ = false;
+    bool hasTwoCluster_ = false;
+    unsigned lastTwoClusterAt_ = 0;
+    unsigned invertedBlankUs_ = 0;
+    unsigned invertedBorderUs_ = 0;
+    float curveError_ = 0.0f;
+    unsigned curvedHoldUs_ = 0;
+    bool curvedGapEligible_ = false;
+    bool curvedGapActive_ = false;
+    bool hasCurvedGap_ = false;
+    unsigned lastCurvedGapAt_ = 0;
     unsigned straightUs_ = 0;
     unsigned runTimeUs_ = 0;
     float effectiveTravel_ = 0.0f;
     unsigned noEdgeUs_ = 0;
     bool finishBoxProbing_ = false;
     unsigned finishBoxStartedAt_ = 0;
+    float finishBoxTravelMm_ = 0.0f;
     unsigned finishMarkerUs_ = 0;
     unsigned courseStage_ = 0;
     unsigned rightArcUs_ = 0;
     unsigned topStraightUs_ = 0;
     unsigned finalTurnUs_ = 0;
+    unsigned stage3TurnUs_ = 0;
     bool startLaunching_ = false;
     bool launchedFromBox_ = false;
     unsigned startLaunchUs_ = 0;
+    unsigned startLaunchEdgeUs_ = 0;
     bool finishApproachArmed_ = false;
     unsigned finishApproachAt_ = 0;
+    bool finishApproachLatched_ = false;
+    unsigned finishApproachLatchAt_ = 0;
+    unsigned speedBumpBars_ = 0;
+    bool inSpeedBumpBar_ = false;
     unsigned finishBorderUs_ = 0;
-    unsigned bumpSlowUs_ = 0;
-    unsigned bumpCrossUs_ = 0;
-    unsigned bumpGraceUs_ = 0;
-    unsigned bumpCount_ = 0;
-    unsigned bumpClearUs_ = 0;
-    bool inBumpPulse_ = false;
-    unsigned gearModeUs_ = 0;
-    unsigned gearStraightUs_ = 0;
-    int lastTurnDir_ = 0;
-    unsigned lastTurnAt_ = 0;
-    unsigned gearFlipCount_ = 0;
     int direction_ = 0;
     int directionCandidate_ = 0;
     std::array<int, 2> motorSigns_{};

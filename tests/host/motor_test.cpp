@@ -80,11 +80,46 @@ void send(const std::string& command) {
     do { loop(); } while (!Serial.input.empty());
 }
 void expectStopped() {
+    assert(!motorIsBraking());
     assert(levels.at(MOTOR_STBY_PIN) == LOW);
     if (motorIsReady()) {
         assert(duties.at(MOTOR_PWMA_PIN) == 0);
         assert(duties.at(MOTOR_PWMB_PIN) == 0);
+        assert(levels.at(MOTOR_AIN1_PIN) == LOW);
+        assert(levels.at(MOTOR_AIN2_PIN) == LOW);
+        assert(levels.at(MOTOR_BIN1_PIN) == LOW);
+        assert(levels.at(MOTOR_BIN2_PIN) == LOW);
     }
+}
+void expectShortBrake() {
+    assert(motorIsReady());
+    assert(motorIsBraking());
+    assert(levels.at(MOTOR_STBY_PIN) == HIGH);
+    assert(levels.at(MOTOR_AIN1_PIN) == HIGH);
+    assert(levels.at(MOTOR_AIN2_PIN) == HIGH);
+    assert(levels.at(MOTOR_BIN1_PIN) == HIGH);
+    assert(levels.at(MOTOR_BIN2_PIN) == HIGH);
+    assert(duties.at(MOTOR_PWMA_PIN) == MOTOR_PWM_MAX);
+    assert(duties.at(MOTOR_PWMB_PIN) == MOTOR_PWM_MAX);
+}
+void expectBrakeThenStandby(unsigned long stepMs = CONTROL_PERIOD_MS) {
+    expectShortBrake();
+    unsigned long elapsed = 0;
+    while (elapsed + stepMs < MOTOR_SHORT_BRAKE_MS) {
+        nowMs += stepMs;
+        elapsed += stepMs;
+        loop();
+        expectShortBrake();
+    }
+    if (elapsed < MOTOR_SHORT_BRAKE_MS - 1) {
+        nowMs += (MOTOR_SHORT_BRAKE_MS - 1) - elapsed;
+        elapsed = MOTOR_SHORT_BRAKE_MS - 1;
+        loop();
+        expectShortBrake();
+    }
+    nowMs += MOTOR_SHORT_BRAKE_MS - elapsed;
+    loop();
+    expectStopped();
 }
 void expectChannel(int pwm, int in1, int in2, int speed) {
     assert(levels.at(in1) == (speed > 0 ? HIGH : LOW));
@@ -117,8 +152,9 @@ int main(int argc, char** argv) {
     // All APIs must do nothing before initialization, even extreme inputs.
     setMotorSpeeds(INT_MIN, INT_MAX);
     motorForward(INT_MIN);
+    motorShortBrake();
     motorStop();
-    assert(levels.empty() && attachCalls == 0 && writeCalls == 0);
+    assert(!motorIsBraking() && levels.empty() && attachCalls == 0 && writeCalls == 0);
 
     if (scenario == "logic") {
         runPureLogicChecks();
@@ -183,24 +219,38 @@ int main(int argc, char** argv) {
             expectSpeeds(30, 30);
             motorForward(INT_MIN);
             expectSpeeds(MAX_SPEED, MAX_SPEED);
+            motorShortBrake();
+            expectShortBrake();
+            setMotorSpeeds(30, 30);
+            expectSpeeds(30, 30);
+            assert(!motorIsBraking());
+            motorShortBrake();
+            expectShortBrake();
+            motorStop();
+            expectStopped();
             setMotorSpeeds(0, 0);
             expectStopped();
-            setMotorSpeeds(30, 30);
-            motorInit();  // Re-init stops and does not allocate more channels.
+            motorShortBrake();
+            expectShortBrake();
+            motorInit();  // Re-init stops, clears braking, and does not allocate more channels.
             expectStopped();
             assert(attachCalls == 2);
-        } else if (scenario == "runtime-fault" || scenario == "stop-fault") {
+        } else if (scenario == "runtime-fault" || scenario == "stop-fault" || scenario == "brake-fault") {
             setMotorSpeeds(30, 30);
+            if (scenario == "brake-fault") motorShortBrake();
             failWriteAt = writeCalls + 1;
             if (scenario == "stop-fault") motorStop();
+            else if (scenario == "brake-fault") motorShortBrake();
             else setMotorSpeeds(-30, 30);
             assert(!motorIsReady());
-            expectStopped();
+            assert(!motorIsBraking());
+            assert(levels.at(MOTOR_STBY_PIN) == LOW);
             failWriteAt = -1;
             send("BOTH 30\n");
             motorInit();
             assert(!motorIsReady());
-            expectStopped();
+            assert(!motorIsBraking());
+            assert(levels.at(MOTOR_STBY_PIN) == LOW);
         } else {
             sendArmed("LEFT 30\r\n");
             expectSpeeds(30, 0);
@@ -209,14 +259,63 @@ int main(int argc, char** argv) {
             expectSpeeds(30, 0);
             ++nowMs;
             loop();
-            expectStopped();
+            expectBrakeThenStandby();
             sendArmed("RIGHT -40\n");
             expectSpeeds(0, -40);
             sendArmed("BOTH 50\n");
             expectSpeeds(50, 50);
             send("STOP\n");
+            expectShortBrake();
+            // Duplicate STOP during active Short Brake must not restart or cancel the 250 ms timer.
+            nowMs += 100;
+            loop();
+            expectShortBrake();
+            send("STOP\n");
+            expectShortBrake();
+            nowMs += MOTOR_SHORT_BRAKE_MS - 101;
+            loop();
+            expectShortBrake();
+            ++nowMs;
+            loop();
             expectStopped();
-            sendArmed("BOTH -50\n");
+            // Immediate standby reasons clear an active Short Brake immediately (even without wait).
+            for (const std::string immediate : {"!\n", "REVERSE 50\n", "ARM\n", "BOTH 0\n"}) {
+                sendArmed("BOTH 50\n");
+                expectSpeeds(50, 50);
+                send("STOP\n");
+                expectShortBrake();
+                if (immediate == "BOTH 0\n") {
+                    send(immediate);
+                } else {
+                    send(immediate);
+                }
+                expectStopped();
+            }
+            sendArmed("BOTH 50\n");
+            send("STOP\n");
+            expectShortBrake();
+            send("MODE LINE_FOLLOW\n");
+            expectStopped();
+            send("MODE MOTOR_TEST\n");
+            // Starting LEFT/RIGHT/BOTH/SET during active brake clears shortBrakeActive before motion.
+            for (const std::string motion : {"LEFT 35\n", "RIGHT -35\n", "BOTH 40\n", "SET 30 -30\n"}) {
+                sendArmed("BOTH 50\n");
+                send("STOP\n");
+                expectShortBrake();
+                send(motion);
+                assert(!motorIsBraking());
+                assert(modesStatus().running);
+                nowMs += MOTOR_SHORT_BRAKE_MS + 20;
+                loop();
+                assert(modesStatus().running);
+                assert(!motorIsBraking());
+                send("STOP\n");
+                expectBrakeThenStandby();
+            }
+            // MOTOR_FAULT while running/braking forces immediate STBY=LOW.
+            sendArmed("BOTH 50\n");
+            expectSpeeds(50, 50);
+            send("BOTH -50\n");
             expectSpeeds(-50, -50);
             send("!");  // No newline needed; remainder of line is discarded.
             expectStopped();
@@ -241,27 +340,30 @@ int main(int argc, char** argv) {
             sendArmed("BOTH 30\n");
             nowMs += MOTOR_TEST_TIMEOUT_MS;
             loop();
-            expectStopped();  // Unsigned millis rollover.
+            expectBrakeThenStandby();  // Unsigned millis rollover.
+            // Unsigned millis rollover specifically across MOTOR_SHORT_BRAKE_MS.
+            nowMs = ULONG_MAX - 50;
+            sendArmed("BOTH 30\n");
+            send("STOP\n");
+            expectBrakeThenStandby();
             const unsigned long beforeDeadline = MOTOR_TEST_TIMEOUT_MS * 4 / 5;
             const unsigned long remaining = MOTOR_TEST_TIMEOUT_MS - beforeDeadline;
             sendArmed("BOTH 30\n");
             nowMs += beforeDeadline;
-            nowMs += MOTOR_TEST_TIMEOUT_MS - 100;
             send("STATUS\nHELP\n");
+            expectSpeeds(30, 30);
             nowMs += remaining;
             loop();
-            expectStopped();  // HELP/STATUS must not extend the deadline.
+            expectBrakeThenStandby();  // HELP/STATUS must not extend the deadline.
             sendArmed("BOTH 30\n");
             nowMs += beforeDeadline;
-            nowMs += MOTOR_TEST_TIMEOUT_MS - 100;
             sendArmed("RIGHT 40\n");
             nowMs += remaining;
             loop();
             expectSpeeds(0, 40);  // A new valid motion starts a new pulse.
             nowMs += beforeDeadline;
-            nowMs += MOTOR_TEST_TIMEOUT_MS - 100;
             loop();
-            expectStopped();
+            expectBrakeThenStandby();
             assert(Serial.output.find("TIMEOUT") != std::string::npos);
         }
     }

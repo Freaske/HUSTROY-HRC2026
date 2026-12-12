@@ -45,10 +45,15 @@ unsigned lastSampleUs = 0;
 unsigned adcUs = 0;
 unsigned sampleRevision = 0;
 bool traceEnabled = false;
+bool shortBrakeActive = false;
+unsigned long shortBrakeStartedAt = 0;
 char lastSummary[768]{};
 char commandBuffer[128];
 std::size_t commandLength = 0;
 bool discardLine = false;
+
+void modesStopInternal(const char* reason, bool allowBrake);
+void modesDisarmInternal(const char* reason, bool allowBrake);
 
 struct RunStats {
     unsigned start = 0;
@@ -258,6 +263,7 @@ bool autoLineRecoverable(const char* reason) {
 
 void autoLineUpdate(unsigned long now) {
     if (!autoLine) return;
+    if (shortBrakeActive) return;
     if (autoLineCountdown) {
         if (now - autoLineStartedAt < autoLineDelayMs) return;
         autoLineCountdown = false;
@@ -324,7 +330,7 @@ void printHelp() {
     logLine(AUTO_LINE_MODE ?
             "AUTO: auto line follow (runs whenever a centered line is seen). BOOT press = off/on, any key = off." :
             "BOOT button while stopped: press+release = LINE_FOLLOW, ARM, countdown, GO. Press again = stop.");
-    logLine("TUNING while stopped: KP= | KD= | SPD= | PIVOT= | BUMP= | TRIM= | LIMIT= | PULSE= | FF= | X= | CAL? | GET | SAVE");
+    logLine("TUNING while stopped: KP= | KD= | SPD= | TRIM= | LIMIT= | PULSE= | FF= | X= | CAL? | GET | SAVE");
     logLine("TRACE=1/0 enables/disables 50 Hz samples. LAST shows latest run.");
     logf("Duty range -%d..%d/255, manual timeout=%lu ms, RUN limit=%lu ms.\n",
                   MAX_SPEED, MAX_SPEED, MOTOR_TEST_TIMEOUT_MS, LINE_FOLLOW_MAX_RUN_MS);
@@ -445,7 +451,7 @@ void stopForLine(const char* reason, unsigned long now) {
 
 // Từ chối lệnh sai: dừng motor, DISARM và báo lỗi.
 void rejectCommand() {
-    modesDisarm("BAD_COMMAND");
+    modesDisarmInternal("BAD_COMMAND", false);
     logLine("ERROR: command/mode/range invalid; stopped and DISARMED. Type HELP.");
 }
 
@@ -454,7 +460,7 @@ void rejectCommand() {
 void checkMotionDeadline(unsigned long now) {
     if (!status.running) return;
     if (!motorIsReady()) {
-        modesDisarm("MOTOR_FAULT");
+        modesDisarmInternal("MOTOR_FAULT", false);
     } else if (status.mode == RobotMode::MOTOR_TEST &&
                now - motionStartedAt >= tuningParameters().pulseMs) {
         modesDisarm("TIMEOUT");
@@ -503,9 +509,13 @@ void processCommand(char* line, unsigned long now) {
     char* extra = strtok_r(nullptr, " \t", &context);
     char* tail = strtok_r(nullptr, " \t", &context);
     if (strcmp(command, "STOP") == 0) {
-        if (argument) modesDisarm("BAD_STOP");
-        else modesStop("STOP"); // Normal STOP retains ARM; it never restarts motion.
-        logLine(argument ? "ERROR: STOP takes no arguments; motors stopped." : "STOP: motors stopped (coast).");
+        if (argument) {
+            modesDisarmInternal("BAD_STOP", false);
+            logLine("ERROR: STOP takes no arguments; motors stopped.");
+        } else {
+            modesStop("STOP"); // Normal STOP retains ARM; it never restarts motion.
+            logLine(shortBrakeActive ? "STOP: motors braking." : "STOP: motors stopped (coast).");
+        }
         return;
     }
     if (strcmp(command, "DISARM") == 0) {
@@ -565,21 +575,22 @@ void processCommand(char* line, unsigned long now) {
     const int leftSpeed = right ? 0 : first;
     const int rightSpeed = separate ? second : (left ? 0 : first);
     if (leftSpeed == 0 && rightSpeed == 0) {
-        modesStop("ZERO");
+        modesStopInternal("ZERO", false);
         logLine("STOP: zero command (coast).");
         return;
     }
     if (!motorIsReady() || !status.armed) {
-        modesDisarm("MOTOR_NOT_ARMED");
+        modesDisarmInternal("MOTOR_NOT_ARMED", false);
         logLine("BLOCKED: motor hardware disabled/fault or DISARMED; ARM is required.");
         return;
     }
+    shortBrakeActive = false;
     status.leftCommand = leftSpeed;
     status.rightCommand = rightSpeed;
     setMotorSpeeds(status.leftCommand, status.rightCommand);
     status.running = motorIsReady();
     motionStartedAt = now;
-    if (!status.running) modesDisarm("MOTOR_FAULT");
+    if (!status.running) modesDisarmInternal("MOTOR_FAULT", false);
     else logf("TEST: left=%d right=%d; TIMEOUT in %lu ms.\n",
                        status.leftCommand, status.rightCommand, tuningParameters().pulseMs);
 }
@@ -597,7 +608,7 @@ void pollSerial() {
         if (autoLine && c != '\r' && c != '\n') autoLineStop("SERIAL");
         if (powerOnCountdownActive && c != '\r' && c != '\n') powerOnCountdownActive = false;
         if (c == '!') {
-            modesDisarm("EMERGENCY_COMMAND");
+            modesDisarmInternal("EMERGENCY_COMMAND", false);
             commandLength = 0;
             discardLine = true;
             logLine("STOP + DISARM: ! received; press Enter before the next command.");
@@ -679,6 +690,77 @@ void pollBootButton(unsigned long now) {
         modesRun(now);
     }
 }
+bool isImmediateStandbyReason(const char* reason) {
+    if (!reason) return true;
+    return std::strcmp(reason, "MOTOR_FAULT") == 0 ||
+           std::strcmp(reason, "EMERGENCY_COMMAND") == 0 ||
+           std::strcmp(reason, "BAD_COMMAND") == 0 ||
+           std::strcmp(reason, "BAD_STOP") == 0 ||
+           std::strcmp(reason, "ARM_REQUEST") == 0 ||
+           std::strcmp(reason, "MODE_CHANGE") == 0 ||
+           std::strcmp(reason, "RUN_BLOCKED") == 0 ||
+           std::strcmp(reason, "MOTOR_NOT_ARMED") == 0 ||
+           std::strcmp(reason, "ZERO") == 0;
+}
+
+void modesStopInternal(const char* reason, bool allowBrake) {
+    const bool wasRunning = status.running;
+    const bool useBrake = allowBrake && !isImmediateStandbyReason(reason);
+    const unsigned stopped = micros();
+    bootCountdownActive = false;
+    powerOnCountdownActive = false;
+    bootArmedForStart = false;
+    if (!useBrake) {
+        shortBrakeActive = false;
+        motorStop();
+    } else if (wasRunning) {
+        motorShortBrake();
+        if (motorIsBraking()) {
+            shortBrakeActive = true;
+            shortBrakeStartedAt = millis();
+        } else {
+            shortBrakeActive = false;
+        }
+    } else if (!shortBrakeActive) {
+        motorStop();
+    }
+    if (BOOT_START_BUTTON_ENABLED && bootButtonInitialized && digitalRead(BOOT_START_BUTTON_PIN) == LOW)
+        bootInhibitUntilRelease = true;
+    status.running = false;
+    status.leftCommand = status.rightCommand = 0;
+    status.error = status.correction = 0;
+    status.stopReason = reason;
+    validSamples = 0;
+    if (wasRunning && status.mode == RobotMode::LINE_FOLLOW) {
+        stats.advance(stopped - lastLineTick);
+        const unsigned wall = stopped - stats.start;
+        const unsigned unknown = wall - std::min(wall, stats.observed);
+        std::snprintf(lastSummary, sizeof(lastSummary),
+                      "LINE_STATS FW=%s RUN_US=%u KNOWN_US=%u UNKNOWN_US=%u DETECTED_US=%u USABLE_US=%u "
+                      "TRACK_US=%u SEARCH_US=%u RECOVER_US=%u AMBIG_US=%u ZERO_US=%u ZERO_EP=%u MAX_ZERO_US=%u "
+                      "BIN_ZERO_US=%u BIN_ZERO_EP=%u RECOVERIES=%u MAE=%.4f EDGE_US=%u BLIND_FWD_US=%u REV=%u REASON=%s\n"
+                      "LINE_TIMING N=%u MISSED=%u LATE=%u PERIOD_MIN_US=%u PERIOD_MAX_US=%u WORK_MAX_US=%u ADC_MAX_US=%u TX_DROP=%u\n",
+                      FIRMWARE_ID, wall, stats.observed, unknown, stats.detected, stats.usable, stats.tracking,
+                      stats.search, stats.recover, stats.ambiguous, stats.lost, stats.zeroEpisodes, stats.maxZero,
+                      stats.binaryZeroUs, stats.binaryZeroEpisodes, stats.recoveries, stats.usable ? stats.errorArea / stats.usable : 0.0,
+                      stats.edge, stats.blindForward, stats.reverse, reason, stats.samples, stats.missed, stats.late,
+                      stats.samples ? stats.minPeriod : 0, stats.maxPeriod, stats.maxWork, stats.maxAdc, stats.txDrops);
+        Serial.write(reinterpret_cast<const uint8_t*>(lastSummary), std::strlen(lastSummary));
+#ifdef ARDUINO_ARCH_ESP32
+        Preferences flash;
+        if (flash.begin("hustroy-test", false)) flash.putString("last-v5", lastSummary);
+#endif
+    }
+    if (wasRunning) {
+        logf("STOP: %s (%s). Explicit command required to restart.\n",
+             reason, shortBrakeActive ? "short-brake" : "coast");
+    }
+}
+
+void modesDisarmInternal(const char* reason, bool allowBrake) {
+    status.armed = false;
+    modesStopInternal(reason, allowBrake);
+}
 } // namespace
 
 // Đổi chế độ thành chuỗi để in Serial.
@@ -702,54 +784,18 @@ void modesAutoLine(bool enable, unsigned long now) {
 
 // Dừng motor, xóa lệnh/PID, ghi lý do dừng. Vẫn giữ ARM.
 void modesStop(const char* reason) {
-    const bool wasRunning = status.running;
-    const unsigned stopped = micros();
-    bootCountdownActive = false;
-    powerOnCountdownActive = false;
-    bootArmedForStart = false;
-    motorStop();
-    if (BOOT_START_BUTTON_ENABLED && bootButtonInitialized && digitalRead(BOOT_START_BUTTON_PIN) == LOW)
-        bootInhibitUntilRelease = true;
-    status.running = false;
-    status.leftCommand = status.rightCommand = 0;
-    status.error = status.correction = 0;
-    status.bumpActive = false;
-    status.gearActive = false;
-    status.stopReason = reason;
-    validSamples = 0;
-    if (wasRunning && status.mode == RobotMode::LINE_FOLLOW) {
-        stats.advance(stopped - lastLineTick);
-        const unsigned wall = stopped - stats.start;
-        const unsigned unknown = wall - std::min(wall, stats.observed);
-        std::snprintf(lastSummary, sizeof(lastSummary),
-                      "LINE_STATS FW=%s RUN_US=%u KNOWN_US=%u UNKNOWN_US=%u DETECTED_US=%u USABLE_US=%u "
-                      "TRACK_US=%u SEARCH_US=%u RECOVER_US=%u AMBIG_US=%u ZERO_US=%u ZERO_EP=%u MAX_ZERO_US=%u "
-                      "BIN_ZERO_US=%u BIN_ZERO_EP=%u RECOVERIES=%u MAE=%.4f EDGE_US=%u BLIND_FWD_US=%u REV=%u REASON=%s\n"
-                      "LINE_TIMING N=%u MISSED=%u LATE=%u PERIOD_MIN_US=%u PERIOD_MAX_US=%u WORK_MAX_US=%u ADC_MAX_US=%u TX_DROP=%u\n",
-                      FIRMWARE_ID, wall, stats.observed, unknown, stats.detected, stats.usable, stats.tracking,
-                      stats.search, stats.recover, stats.ambiguous, stats.lost, stats.zeroEpisodes, stats.maxZero,
-                      stats.binaryZeroUs, stats.binaryZeroEpisodes, stats.recoveries, stats.usable ? stats.errorArea / stats.usable : 0.0,
-                      stats.edge, stats.blindForward, stats.reverse, reason, stats.samples, stats.missed, stats.late,
-                      stats.samples ? stats.minPeriod : 0, stats.maxPeriod, stats.maxWork, stats.maxAdc, stats.txDrops);
-        Serial.write(reinterpret_cast<const uint8_t*>(lastSummary), std::strlen(lastSummary));
-#ifdef ARDUINO_ARCH_ESP32
-        Preferences flash;
-        if (flash.begin("hustroy-test", false)) flash.putString("last-v5", lastSummary);
-#endif
-    }
-    if (wasRunning) logf("STOP: %s (coast). Explicit command required to restart.\n", reason);
+    modesStopInternal(reason, true);
 }
 
 // Thu hồi ARM rồi dừng motor; muốn chạy lại phải ARM lại.
 void modesDisarm(const char* reason) {
-    status.armed = false;
-    modesStop(reason);
+    modesDisarmInternal(reason, true);
 }
 
 // Cho phép motor chạy (lệnh ARM). Bản thân ARM không làm bánh quay.
 // Bị chặn nếu motor chưa sẵn sàng hoặc đang ở SENSOR_TEST.
 bool modesArm() {
-    modesDisarm("ARM_REQUEST"); // ARM itself never moves the wheels, even if repeated.
+    modesDisarmInternal("ARM_REQUEST", false); // ARM itself never moves the wheels, even if repeated.
     if (!motorIsReady() || status.mode == RobotMode::SENSOR_TEST) {
         logLine("BLOCKED: ARM needs motor hardware READY and a motor-capable mode.");
         return false;
@@ -761,7 +807,7 @@ bool modesArm() {
 
 // Chuyển sang chế độ mới; luôn dừng motor và DISARM trước.
 void modesSelect(RobotMode mode, unsigned long now) {
-    modesDisarm("MODE_CHANGE");
+    modesDisarmInternal("MODE_CHANGE", false);
     if (mode != RobotMode::MOTOR_TEST && mode != RobotMode::SENSOR_TEST &&
         mode != RobotMode::LINE_FOLLOW && mode != RobotMode::RIGHT_LINE) return;
     status.mode = mode;
@@ -793,10 +839,14 @@ bool modesRun(unsigned long now) {
     if (!status.armed || !motorIsReady() || !sensorsIsReady() || !lineReady ||
         now - status.sensors.sampledAt > CONTROL_MAX_GAP_MS || !samplesReady) {
         const unsigned heldSamples = validSamples;
-        modesDisarm("RUN_BLOCKED");
+        modesDisarmInternal("RUN_BLOCKED", false);
         logf("BLOCKED: %s needs ARM and stable line (LINE_CAL=%d CONF=%.2f SAMPLES=%u/%u).\n",
              modeName(status.mode), lineCalibrationApplied(), observation.confidence, heldSamples, LINE_START_VALID_SAMPLES);
         return false;
+    }
+    if (shortBrakeActive) {
+        shortBrakeActive = false;
+        motorStop();
     }
     if (!rightLineMode) {
         printProfile(); // Print run metadata while wheel outputs are still disabled.
@@ -822,6 +872,8 @@ void modesInit(unsigned long now) {
     status = RobotStatus{};
     autoLine = autoLineCountdown = false;
     powerOnCountdownActive = false;
+    shortBrakeActive = false;
+    shortBrakeStartedAt = 0;
     modesSelect(RobotMode::LINE_FOLLOW, now);
     if (MODE_BUTTON_ENABLED) {
         pinMode(MODE_BUTTON_PIN, INPUT_PULLUP);
@@ -855,6 +907,10 @@ void modesUpdate(unsigned long now) {
     checkMotionDeadline(now);
     pollSerial(); // Process STOP before issuing the next motor command.
     now = millis();
+    if (shortBrakeActive && now - shortBrakeStartedAt >= MOTOR_SHORT_BRAKE_MS) {
+        shortBrakeActive = false;
+        motorStop();
+    }
     pollButton(now);
     pollBootButton(now);
     const unsigned sampled = micros();
@@ -887,7 +943,7 @@ void modesUpdate(unsigned long now) {
             else if (status.rightCommand == 0) {
                 status.rightCommand = RIGHT_LINE_TEST_PWM;
                 motorRunRightLineTest();
-                if (!motorIsReady()) modesDisarm("MOTOR_FAULT");
+                if (!motorIsReady()) modesDisarmInternal("MOTOR_FAULT", false);
             }
         } else if (following && status.running) {
             const unsigned period = sampled - lastLineTick;
@@ -903,8 +959,6 @@ void modesUpdate(unsigned long now) {
             status.correction = followOutput.correction;
             status.leftCommand = followOutput.left;
             status.rightCommand = followOutput.right;
-            status.bumpActive = followOutput.bumpActive;
-            status.gearActive = followOutput.gearActive;
             stats.record(observation, followOutput);
             if (static_cast<unsigned>(micros()) - sampled >= LINE_STALE_US) followOutput.fault = "STALE_CONTROL";
             if (!followOutput.fault) setMotorSpeeds(status.leftCommand, status.rightCommand);
@@ -912,7 +966,7 @@ void modesUpdate(unsigned long now) {
             stats.maxWork = std::max(stats.maxWork, work);
             if (work >= nextLineTick - sampled) ++stats.late;
             if (followOutput.fault) stopForLine(followOutput.fault, now);
-            else if (!motorIsReady()) modesDisarm("MOTOR_FAULT");
+            else if (!motorIsReady()) modesDisarmInternal("MOTOR_FAULT", false);
         }
     }
     autoLineUpdate(now);

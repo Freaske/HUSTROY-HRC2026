@@ -37,6 +37,47 @@ float shapeDigitalError(float error) {
     const float magnitude = std::abs(error);
     return error * (1.0f + 0.60f * std::max(0.0f, magnitude - 1.0f));
 }
+bool isInvertedWhiteLinePattern(const std::array<bool, SENSOR_COUNT>& black) {
+    unsigned whiteCount = 0;
+    unsigned firstWhite = SENSOR_COUNT;
+    unsigned lastWhite = 0;
+    for (std::size_t i = 0; i < SENSOR_COUNT; ++i) {
+        if (!black[i]) {
+            ++whiteCount;
+            if (firstWhite == SENSOR_COUNT) firstWhite = static_cast<unsigned>(i);
+            lastWhite = static_cast<unsigned>(i);
+        }
+    }
+    return whiteCount == 1 || (whiteCount == 2 && lastWhite == firstWhite + 1);
+}
+int classifyBranchTrigger(const LineObservation& line, bool& contiguous) {
+    const auto& b = line.black;
+    if (line.sharpCorner && b[2] && b[3] && b[4] && !b[0]) {
+        contiguous = true;
+        return 1;
+    }
+    if (line.sharpCorner && b[0] && b[1] && b[2] && !b[4]) {
+        contiguous = true;
+        return -1;
+    }
+    if (b[4] && !b[0] && ((b[1] && !b[2]) || ((b[1] || b[2]) && !b[3]))) {
+        contiguous = false;
+        return 1;
+    }
+    if (b[0] && !b[4] && ((b[3] && !b[2]) || ((b[3] || b[2]) && !b[1]))) {
+        contiguous = false;
+        return -1;
+    }
+    contiguous = false;
+    return 0;
+}
+LineObservation stripIgnoredOuterEye(const LineObservation& line, int ignoredDir) {
+    SensorFrame masked{};
+    masked.rawAvailable = true;
+    masked.active = line.black;
+    masked.active[ignoredDir < 0 ? 0 : SENSOR_COUNT - 1] = false;
+    return observeLine(masked, SensorInputMode::DIGITAL_DO, LINE_BENCH_CALIBRATION);
+}
 }
 
 int LineCalibration::blackThreshold(std::size_t eye) const {
@@ -84,6 +125,33 @@ LineObservation observeLine(const SensorFrame& frame, SensorInputMode mode,
         if (weights[i] >= 0.55f) ++strong;
     }
 
+    unsigned clusters = 0;
+    float lastClusterPos = 0.0f;
+    float maxClusterConf = 0.0f;
+    bool clusterOuter = false;
+    for (std::size_t first = 0; first < SENSOR_COUNT;) {
+        if (weights[first] <= 0.025f) { ++first; continue; }
+        float total = 0, moment = 0, peak = 0;
+        std::size_t end = first;
+        while (end < SENSOR_COUNT && weights[end] > 0.025f) {
+            total += weights[end];
+            moment += weights[end] * cal.coordinates[end];
+            peak = std::max(peak, weights[end]);
+            ++end;
+        }
+        if (peak >= LINE_MIN_PEAK && total >= LINE_MIN_MASS) {
+            ++clusters;
+            const float pos = moment / total;
+            if (clusters == 1) line.leftClusterPos = pos;
+            line.rightClusterPos = pos;
+            lastClusterPos = pos;
+            maxClusterConf = std::max(maxClusterConf, unit(0.75f * peak + 0.25f * total));
+            clusterOuter = clusterOuter || (first == 0 && weights.front() >= LINE_MIN_MASS) ||
+                           (end == SENSOR_COUNT && weights.back() >= LINE_MIN_MASS);
+        }
+        first = end;
+    }
+    line.clusterCount = clusters;
     if (mode == SensorInputMode::DIGITAL_DO) {
         for (const auto& rule : DIGITAL_CORNER_RULES) {
             if (frame.active == rule.pattern) {
@@ -97,27 +165,9 @@ LineObservation observeLine(const SensorFrame& frame, SensorInputMode mode,
             }
         }
     }
-
-    unsigned clusters = 0;
-    for (std::size_t first = 0; first < SENSOR_COUNT;) {
-        if (weights[first] <= 0.025f) { ++first; continue; }
-        float total = 0, moment = 0, peak = 0;
-        std::size_t end = first;
-        while (end < SENSOR_COUNT && weights[end] > 0.025f) {
-            total += weights[end];
-            moment += weights[end] * cal.coordinates[end];
-            peak = std::max(peak, weights[end]);
-            ++end;
-        }
-        if (peak >= LINE_MIN_PEAK && total >= LINE_MIN_MASS) {
-            ++clusters;
-            line.position = moment / total;
-            line.confidence = std::max(line.confidence, unit(0.75f * peak + 0.25f * total));
-            line.outer = line.outer || (first == 0 && weights.front() >= LINE_MIN_MASS) ||
-                         (end == SENSOR_COUNT && weights.back() >= LINE_MIN_MASS);
-        }
-        first = end;
-    }
+    line.position = lastClusterPos;
+    line.confidence = maxClusterConf;
+    line.outer = clusterOuter;
     line.signal = clusters != 0;
     if (clusters > 1 || strong >= 4 || line.blackCount == SENSOR_COUNT ||
         (weights.front() >= LINE_MIN_MASS && weights.back() >= LINE_MIN_MASS)) {
@@ -174,8 +224,9 @@ void LineFollower::recordTravel(const FollowOutput& output, float dt,
 }
 
 void LineFollower::updateCourseStage(const LineObservation& line, const FollowOutput& output,
-                                     unsigned dtUs) {
+                                     unsigned dtUs, const TuningParameters& settings) {
     if (output.fault || finishBoxProbing_) return;
+    const int turnDiffThreshold = std::min(110, std::max(55, (settings.speed * 70) / 100));
     if (courseStage_ == 0) {
         if (runTimeUs_ < 4000000u || effectiveTravel_ < 180.0f) return;
         if (line.reading == LineReading::Position && output.state != FollowState::Search) {
@@ -212,20 +263,43 @@ void LineFollower::updateCourseStage(const LineObservation& line, const FollowOu
     }
     if (courseStage_ == 2) {
         const int diff = output.left - output.right;
-        if (output.right <= 0 && diff >= 110) {
+        const bool rightFinalTurn = output.right <= 0 && diff >= turnDiffThreshold;
+        const bool leftFinalTurn = launchedFromBox_ && runTimeUs_ >= LINE_FINISH_BOX_MIN_RUN_US &&
+                                   effectiveTravel_ >= 500.0f &&
+                                   output.left <= LINE_LEFT_INNER_PWM && diff <= -turnDiffThreshold;
+        if (rightFinalTurn || leftFinalTurn) {
             finalTurnUs_ = std::min(finalTurnUs_ + dtUs, 1000000u);
-        } else if (diff <= -40) {
+        } else if (!launchedFromBox_ ? (diff <= -40) : (std::abs(diff) <= 40)) {
             finalTurnUs_ = 0;
         }
         if (finalTurnUs_ >= LINE_FINISH_FINAL_TURN_US) {
             courseStage_ = 3;
-            // The observed final right turn anchors the last straight independently
+            // The observed final turn anchors the last straight independently
             // of wheel slip accumulated since START.
             if (launchedFromBox_) {
                 routeSegment_ = hrc::segmentCount - 1;
                 routeOffsetMm_ = 0;
             }
             noEdgeUs_ = 0;
+            stage3TurnUs_ = 0;
+        }
+        return;
+    }
+    if (courseStage_ == 3) {
+        if (launchedFromBox_ && speedBumpBars_ == 0 && !finishBoxProbing_) {
+            const int diff = output.left - output.right;
+            if (std::abs(diff) >= turnDiffThreshold) {
+                stage3TurnUs_ = std::min(stage3TurnUs_ + dtUs, 1000000u);
+                if (stage3TurnUs_ >= 45000u) {
+                    finishApproachArmed_ = false;
+                    finishApproachLatched_ = false;
+                    noEdgeUs_ = 0;
+                }
+            } else {
+                stage3TurnUs_ = 0;
+            }
+        } else {
+            stage3TurnUs_ = 0;
         }
     }
 }
@@ -245,23 +319,21 @@ FollowOutput LineFollower::drive(FollowOutput output, float steering, int revers
                              settings.start[0] > 0 || settings.start[2] > 0;
 
     if (output.correction < -0.5f) {
-        const bool cutLeft = leftReq <= 0.0f ||
-                             (hasDeadBand && turn >= 36.0f && leftReq < settings.sustain[0] * 0.72f);
-        if (cutLeft) {
+        const bool brakeLeft = leftReq <= LINE_LEFT_INNER_PWM ||
+                               (hasDeadBand && turn >= 36.0f && leftReq < settings.sustain[0] * 0.72f);
+        if (brakeLeft) {
             if (hasDeadBand && turn >= 36.0f) {
-                rightReq = std::min(ceiling, std::max(rightReq, static_cast<float>(settings.sustain[2]) + turn * 0.95f));
+                rightReq = std::min(ceiling, std::max(rightReq, static_cast<float>(settings.start[2]) + 30.0f + turn * 1.10f));
             }
-            output.right = std::clamp(wheelDuty(rightReq, 1, nowUs, settings), 0, MAX_SPEED);
-            if (reverseLimit > 0 && leftReq < -4.0f) {
-                output.left = std::clamp(wheelDuty(leftReq, 0, nowUs, settings), -reverseLimit, MAX_SPEED);
-            } else {
-                motorSigns_[0] = 0;
-                output.left = 0;
-            }
+            output.right = std::clamp(wheelDuty(rightReq, 1, nowUs, settings), -reverseLimit, MAX_SPEED);
+            // The left wheel cannot reverse. Keep the inside wheel below the outside wheel
+            // and bypass the startup floor so it does not widen the turn.
+            motorSigns_[0] = 0;
+            output.left = output.right > LINE_LEFT_INNER_PWM ? LINE_LEFT_INNER_PWM : 0;
             return output;
         }
-        output.right = std::clamp(wheelDuty(rightReq, 1, nowUs, settings), 0, MAX_SPEED);
-        output.left = std::clamp(wheelDuty(leftReq, 0, nowUs, settings), -reverseLimit, MAX_SPEED);
+        output.right = std::clamp(wheelDuty(rightReq, 1, nowUs, settings), -reverseLimit, MAX_SPEED);
+        output.left = std::clamp(wheelDuty(leftReq, 0, nowUs, settings), 0, MAX_SPEED);
         if (output.right <= 0) {
             output.left = 0;
             motorSigns_[0] = 0;
@@ -273,7 +345,7 @@ FollowOutput LineFollower::drive(FollowOutput output, float steering, int revers
                 const int capped = std::max(0, output.right - static_cast<int>(std::lround(desiredDiff * 0.5f)));
                 if (capped < settings.sustain[0]) {
                     motorSigns_[0] = 0;
-                    output.left = 0;
+                    output.left = output.right > LINE_LEFT_INNER_PWM ? LINE_LEFT_INNER_PWM : 0;
                 } else {
                     output.left = capped;
                 }
@@ -321,7 +393,7 @@ FollowOutput LineFollower::drive(FollowOutput output, float steering, int revers
     }
 
     output.right = std::clamp(wheelDuty(rightReq, 1, nowUs, settings), -reverseLimit, MAX_SPEED);
-    output.left = std::clamp(wheelDuty(leftReq, 0, nowUs, settings), -reverseLimit, MAX_SPEED);
+    output.left = std::clamp(wheelDuty(leftReq, 0, nowUs, settings), 0, MAX_SPEED);
     return output;
 }
 
@@ -355,22 +427,30 @@ FollowOutput LineFollower::update(const LineObservation& line, const TuningParam
     return out;
 }
 
-FollowOutput LineFollower::control(const LineObservation& line, const TuningParameters& settings,
+FollowOutput LineFollower::control(const LineObservation& rawLine, const TuningParameters& settings,
                                    unsigned nowUs, unsigned dtUs) {
     FollowOutput output;
-    if (line.reading == LineReading::Invalid) { output.fault = "SENSOR_FAULT"; return output; }
+    if (rawLine.reading == LineReading::Invalid) { output.fault = "SENSOR_FAULT"; return output; }
     if (dtUs == 0 || dtUs >= LINE_STALE_US) { output.fault = "STALE_CONTROL"; return output; }
     const bool digital = SENSOR_INPUT_MODE == SensorInputMode::DIGITAL_DO;
     const float dt = dtUs * 0.000001f;
-    bumpSlowUs_ = bumpSlowUs_ > dtUs ? bumpSlowUs_ - dtUs : 0;
-    output.bumpActive = bumpSlowUs_ > 0;
-    bumpGraceUs_ = bumpGraceUs_ > dtUs ? bumpGraceUs_ - dtUs : 0;
-    gearModeUs_ = gearModeUs_ > dtUs ? gearModeUs_ - dtUs : 0;
-    output.gearActive = gearModeUs_ > 0;
-    const int pivotRevLimit = std::min({MAX_SPEED, LINE_REVERSE_PWM_LIMIT, settings.pivotSpeed});
-    const int pivotFwdLimit = std::min({MAX_SPEED, LINE_SEARCH_PWM_LIMIT, settings.pivotSpeed});
     if (startLaunching_) {
-        if (line.reading == LineReading::Position && !line.sharpCorner && line.blackCount <= 2) {
+        bool exitLaunch = false;
+        if (rawLine.reading == LineReading::Position && !rawLine.sharpCorner && rawLine.blackCount <= 2) {
+            if (!rawLine.outer) {
+                startLaunchEdgeUs_ = 0;
+                exitLaunch = true;
+            } else {
+                startLaunchEdgeUs_ += dtUs;
+                if (startLaunchEdgeUs_ >= 15000u) {
+                    startLaunchEdgeUs_ = 0;
+                    exitLaunch = true;
+                }
+            }
+        } else {
+            startLaunchEdgeUs_ = 0;
+        }
+        if (exitLaunch) {
             startLaunching_ = false;
             routeOffsetMm_ = -hrc::sensorAheadMm;
             pid_.reset();
@@ -411,7 +491,10 @@ FollowOutput LineFollower::control(const LineObservation& line, const TuningPara
         } else {
             const float target = useLaunchSpeed
                 ? std::min(static_cast<float>(settings.speed), static_cast<float>(LINE_START_LAUNCH_PWM))
-                : std::min(settings.speed * 0.80f, static_cast<float>(LINE_FINISH_BOX_PARK_PWM));
+                : (settings.speed > 0
+                       ? std::min(std::max(settings.speed * 0.80f, 90.0f),
+                                  static_cast<float>(LINE_FINISH_BOX_PARK_PWM))
+                       : 0.0f);
             base_ = std::clamp(target, std::max(0.0f, base_ - 3000.0f * dt), base_ + 1100.0f * dt);
         }
         result.base = base_;
@@ -430,14 +513,17 @@ FollowOutput LineFollower::control(const LineObservation& line, const TuningPara
         result.d = pid.d;
         return drive(result, pid.output, 0, nowUs, settings);
     };
-    const bool inFinishApproach = digital && !interrupted_ && finishApproachArmed_ &&
-                                  (nowUs - finishApproachAt_ <= LINE_FINISH_APPROACH_HOLD_US);
-    const bool inStartExitBorder = digital && !interrupted_ && launchedFromBox_ &&
-                                   runTimeUs_ < 250000u;
-    const bool holdThinBorder = (inStartExitBorder || inFinishApproach) &&
-                                finishBorderUs_ < LINE_FINISH_BORDER_HOLD_US;
-    if (finishBoxProbing_ && line.reading != LineReading::Missing) {
-        if (line.blackCount >= 3 && nowUs - finishBoxStartedAt_ >= 220000u) {
+    if (cornerLatchDirection_ != 0 && (nowUs - cornerLatchAt_ > 200000u)) {
+        cornerLatchDirection_ = 0;
+    }
+    if (ignoredBranchDir_ != 0 && (nowUs - ignoredBranchAt_ > LINE_BRANCH_IGNORE_US)) {
+        ignoredBranchDir_ = 0;
+    }
+    if (finishApproachLatched_ && (nowUs - finishApproachLatchAt_ > LINE_FINISH_APPROACH_LATCH_US)) {
+        finishApproachLatched_ = false;
+    }
+    if (finishBoxProbing_ && rawLine.reading != LineReading::Missing) {
+        if (rawLine.blackCount >= 3 && nowUs - finishBoxStartedAt_ >= 220000u) {
             base_ = 0;
             motorSigns_ = {};
             output.state = FollowState::Tracking;
@@ -445,16 +531,272 @@ FollowOutput LineFollower::control(const LineObservation& line, const TuningPara
             return output;
         }
         finishBoxProbing_ = false;
+        finishBoxTravelMm_ = 0.0f;
     }
     runTimeUs_ = std::min(runTimeUs_ + dtUs, 600000000u);
+
+    LineObservation line = rawLine;
+    if (digital) {
+        const bool wasInverted = invertedZoneActive_;
+        if (hasTwoCluster_ && (nowUs - lastTwoClusterAt_ > 40000u ||
+                               rawLine.blackCount == SENSOR_COUNT ||
+                               (rawLine.sharpCorner && rawLine.blackCount == 4))) {
+            hasTwoCluster_ = false;
+        }
+        if (!invertedZoneActive_) {
+            const bool recentTwoCluster = hasTwoCluster_ && (nowUs - lastTwoClusterAt_ <= 40000u);
+            if (line.blackCount == 4 && line.black[0] && line.black[4] && !recentTwoCluster) {
+                invertedZoneActive_ = true;
+                invertedBlankUs_ = 0;
+            }
+        }
+        if (invertedZoneActive_) {
+            if (line.blackCount == 0) {
+                invertedBlankUs_ += dtUs;
+                if (invertedBlankUs_ >= LINE_INVERTED_BLANK_EXIT_US) {
+                    invertedZoneActive_ = false;
+                }
+            } else {
+                invertedBlankUs_ = 0;
+                if ((!line.black[0] && !line.black[4]) ||
+                    (line.blackCount <= 2 && line.black[0] && line.black[4])) {
+                    invertedZoneActive_ = false;
+                } else if (!line.black[2] && line.black[1] && line.black[3] &&
+                           (line.black[0] != line.black[4])) {
+                    invertedZoneActive_ = false;
+                    line.reading = LineReading::Position;
+                    line.position = 0.0f;
+                    line.signal = true;
+                    line.confidence = 0.90f;
+                    line.outer = false;
+                    line.sharpCorner = false;
+                } else if (isInvertedWhiteLinePattern(line.black)) {
+                    SensorFrame invFrame{};
+                    invFrame.rawAvailable = true;
+                    for (std::size_t i = 0; i < SENSOR_COUNT; ++i) invFrame.active[i] = !line.black[i];
+                    line = observeLine(invFrame, SensorInputMode::DIGITAL_DO, LINE_BENCH_CALIBRATION);
+                }
+            }
+        }
+        if (!wasInverted && !invertedZoneActive_ && rawLine.clusterCount == 2 &&
+            !rawLine.black[2] && !rawLine.black[0] && !rawLine.black[4]) {
+            hasTwoCluster_ = true;
+            lastTwoClusterAt_ = nowUs;
+        }
+    }
+    if (line.blackCount < SENSOR_COUNT) invertedBorderUs_ = 0;
+    if (rawLine.clusterCount != 2 || rawLine.reading == LineReading::Missing || rawLine.blackCount == SENSOR_COUNT) {
+        branchCommitActive_ = false;
+    }
+
     const auto finishStep = [&](FollowOutput result, bool trackTravel) {
         if (trackTravel) recordTravel(result, dt, settings);
-        updateCourseStage(line, result, dtUs);
+        updateCourseStage(line, result, dtUs, settings);
         return result;
     };
-    if (cornerLatchDirection_ != 0 && (nowUs - cornerLatchAt_ > 200000u)) {
-        cornerLatchDirection_ = 0;
+
+    const bool inFinishApproach = digital && !interrupted_ && finishApproachArmed_ &&
+                                  ((nowUs - finishApproachAt_ <= LINE_FINISH_APPROACH_HOLD_US) ||
+                                   (finishApproachLatched_ && (nowUs - finishApproachLatchAt_ <= LINE_FINISH_APPROACH_LATCH_US)));
+    const bool inStartExitBorder = digital && !interrupted_ && launchedFromBox_ &&
+                                   runTimeUs_ < 250000u;
+    const bool allowFinishBorder = inFinishApproach && speedBumpBars_ <= LINE_SPEED_BUMP_MAX_BARS &&
+                                   (!launchedFromBox_ || speedBumpBars_ >= 1 || line.blackCount == SENSOR_COUNT);
+    const bool holdThinBorder = (inStartExitBorder || allowFinishBorder) &&
+                                finishBorderUs_ < LINE_FINISH_BORDER_HOLD_US;
+    const bool borderPattern = line.reading == LineReading::Ambiguous || line.sharpCorner || line.blackCount >= 3 ||
+                               (inFinishApproach && !inStartExitBorder &&
+                                (speedBumpBars_ >= 1 || finishBorderUs_ > 0) && line.outer);
+    if (holdThinBorder && borderPattern) {
+        if (inFinishApproach && !inStartExitBorder && !inSpeedBumpBar_) {
+            inSpeedBumpBar_ = true;
+            ++speedBumpBars_;
+            if (courseStage_ == 3) {
+                finishApproachLatched_ = true;
+                finishApproachLatchAt_ = nowUs;
+            }
+        }
+        finishBorderUs_ += dtUs;
+        ambiguity_ = false;
+        straightUs_ = 0;
+        finishMarkerUs_ = 0;
+        pendingBranchDir_ = 0;
+        pendingCenterClearUs_ = 0;
+        return driveFinishStraight(output, false, inStartExitBorder && !inFinishApproach);
     }
+
+    if (digital && !invertedZoneActive_) {
+        if (pendingBranchDir_ != 0) {
+            const bool withinCornerWindow = nowUs - pendingBranchAt_ <= LINE_BRANCH_CORNER_WINDOW_US;
+            const bool outerEdgeOnly = line.blackCount > 0 && !line.black[1] && !line.black[2] && !line.black[3] &&
+                                       (pendingBranchDir_ < 0 ? (line.black[0] && !line.black[4])
+                                                              : (line.black[4] && !line.black[0]));
+            const bool outerTwoLostCenter = line.blackCount > 0 &&
+                                            (pendingBranchDir_ < 0
+                                                 ? (line.black[0] && !line.black[2] && !line.black[3] && !line.black[4])
+                                                 : (line.black[4] && !line.black[0] && !line.black[1] && !line.black[2]));
+            if (line.reading == LineReading::Missing && withinCornerWindow) {
+                const bool recentCurvedGap = curvedGapActive_ ||
+                                             (hasCurvedGap_ && (nowUs - lastCurvedGapAt_ <= LINE_CURVE_GAP_RECENT_US));
+                if (pendingBranchDir_ > 0 && recentCurvedGap) {
+                    ignoredBranchDir_ = pendingBranchDir_;
+                    ignoredBranchAt_ = nowUs;
+                    pendingBranchDir_ = 0;
+                    pendingCenterClearUs_ = 0;
+                    lastOuter_ = false;
+                    lastSharpCorner_ = false;
+                } else {
+                    const int steerDir = INVERT_PID_ERROR ? -pendingBranchDir_ : pendingBranchDir_;
+                    direction_ = steerDir;
+                    digitalEdgeDirection_ = steerDir;
+                    digitalEdgeAt_ = nowUs;
+                    cornerLatchDirection_ = steerDir;
+                    cornerLatchAt_ = nowUs;
+                    lastOuter_ = true;
+                    lastSharpCorner_ = true;
+                    pendingBranchDir_ = 0;
+                    pendingCenterClearUs_ = 0;
+                }
+            } else if (withinCornerWindow && (outerEdgeOnly || outerTwoLostCenter)) {
+                const bool recentCurvedGap = curvedGapActive_ ||
+                                             (hasCurvedGap_ && (nowUs - lastCurvedGapAt_ <= LINE_CURVE_GAP_RECENT_US));
+                if (pendingBranchDir_ > 0 && recentCurvedGap) {
+                    ignoredBranchDir_ = pendingBranchDir_;
+                    ignoredBranchAt_ = nowUs;
+                    pendingBranchDir_ = 0;
+                    pendingCenterClearUs_ = 0;
+                    lastOuter_ = false;
+                    lastSharpCorner_ = false;
+                    line.reading = LineReading::Missing;
+                } else {
+                    const int steerDir = INVERT_PID_ERROR ? -pendingBranchDir_ : pendingBranchDir_;
+                    direction_ = steerDir;
+                    digitalEdgeDirection_ = steerDir;
+                    digitalEdgeAt_ = nowUs;
+                    cornerLatchDirection_ = steerDir;
+                    cornerLatchAt_ = nowUs;
+                    lastOuter_ = true;
+                    lastSharpCorner_ = outerEdgeOnly;
+                    pendingBranchDir_ = 0;
+                    pendingCenterClearUs_ = 0;
+                }
+            } else if (line.reading == LineReading::Position && !line.outer && !line.sharpCorner && line.black[2]) {
+                pendingCenterClearUs_ += dtUs;
+                if ((nowUs - pendingBranchAt_ >= LINE_BRANCH_FILTER_US) && pendingCenterClearUs_ >= 10000u) {
+                    ignoredBranchDir_ = pendingBranchDir_;
+                    ignoredBranchAt_ = nowUs;
+                    pendingBranchDir_ = 0;
+                    pendingCenterClearUs_ = 0;
+                }
+            } else {
+                pendingCenterClearUs_ = 0;
+            }
+        }
+
+        if (ignoredBranchDir_ != 0 && !interrupted_ && line.blackCount > 0 && line.blackCount < SENSOR_COUNT) {
+            if (line.clusterCount == 2) {
+                const float chosenPos = ignoredBranchDir_ > 0 ? line.leftClusterPos : line.rightClusterPos;
+                line.reading = LineReading::Position;
+                line.position = chosenPos;
+                line.confidence = std::max(line.confidence, 0.85f);
+                line.signal = true;
+                line.outer = std::abs(chosenPos) >= 1.4f;
+                line.sharpCorner = false;
+            } else if (ignoredBranchDir_ < 0 ? (line.black[0] && (line.black[2] || line.black[3] || line.black[4]))
+                                             : (line.black[4] && (line.black[0] || line.black[1] || line.black[2]))) {
+                line = stripIgnoredOuterEye(line, ignoredBranchDir_);
+            }
+        }
+
+        bool contiguousBranch = false;
+        int triggerDir = (!interrupted_ && !branchCommitActive_ && cornerLatchDirection_ == 0 &&
+                          line.blackCount < SENSOR_COUNT)
+                             ? classifyBranchTrigger(line, contiguousBranch)
+                             : 0;
+        if (triggerDir != 0 && triggerDir == ignoredBranchDir_) triggerDir = 0;
+        const bool branchActive = triggerDir != 0 &&
+                                  (pendingBranchDir_ != 0 || (!lastOuter_ && std::abs(lastError_) <= 1.05f));
+        if (branchActive) {
+            pendingCenterClearUs_ = 0;
+            if (pendingBranchDir_ != triggerDir) {
+                pendingBranchDir_ = triggerDir;
+                pendingBranchAt_ = nowUs;
+                pendingBranchContiguous_ = contiguousBranch;
+            } else if (!contiguousBranch) {
+                pendingBranchContiguous_ = false;
+            }
+            const unsigned branchElapsed = nowUs - pendingBranchAt_;
+            const unsigned holdLimit = pendingBranchContiguous_ ? LINE_BRANCH_PROBE_MAX_US : LINE_BRANCH_FILTER_US;
+            if (branchElapsed < holdLimit) {
+                noEdgeUs_ = 0;
+                inSpeedBumpBar_ = false;
+                finishBorderUs_ = 0;
+                gapBridging_ = false;
+                ambiguity_ = false;
+                finishBoxProbing_ = false;
+                finishMarkerUs_ = 0;
+                hasValidHistory_ = true;
+                curvedGapActive_ = false;
+                straightUs_ = 0;
+                output.state = FollowState::Tracking;
+                output.error = 0.0f;
+                const float target = std::min(settings.speed * 0.72f, 115.0f);
+                base_ = std::clamp(target, std::max(0.0f, base_ - 6000.0f * dt), base_ + 400.0f * dt);
+                output.base = base_;
+                const float bound = steeringLimit(wheelCeiling(settings), 0);
+                pid_.configure({settings.kp, PID_KI, settings.kd, PID_INTEGRAL_LIMIT, bound});
+                const auto pid = pid_.updateWithRate(0.0f, 0.0f, dt, 0.0f);
+                if (!pid.valid) { output.fault = "PID_INVALID"; return output; }
+                output.p = pid.p;
+                output.i = pid.i;
+                output.d = pid.d;
+                return finishStep(drive(output, pid.output, 0, nowUs, settings), true);
+            }
+            pendingBranchDir_ = 0;
+            pendingCenterClearUs_ = 0;
+            if (!pendingBranchContiguous_) {
+                ignoredBranchDir_ = triggerDir;
+                ignoredBranchAt_ = nowUs;
+                if (line.clusterCount == 2) {
+                    const float chosenPos = ignoredBranchDir_ > 0 ? line.leftClusterPos : line.rightClusterPos;
+                    line.reading = LineReading::Position;
+                    line.position = chosenPos;
+                    line.confidence = std::max(line.confidence, 0.85f);
+                    line.signal = true;
+                    line.outer = std::abs(chosenPos) >= 1.4f;
+                    line.sharpCorner = false;
+                } else {
+                    line = stripIgnoredOuterEye(line, ignoredBranchDir_);
+                }
+            }
+        } else if (!line.outer && !line.sharpCorner && line.reading == LineReading::Position &&
+                   std::abs(line.position) <= 0.6f) {
+            if (pendingBranchDir_ != 0 &&
+                (nowUs - pendingBranchAt_ >= LINE_BRANCH_FILTER_US) && pendingCenterClearUs_ >= 10000u) {
+                pendingBranchDir_ = 0;
+                pendingCenterClearUs_ = 0;
+            }
+        }
+
+        if (launchedFromBox_ && !interrupted_ && line.reading == LineReading::Ambiguous &&
+            line.clusterCount == 2 && line.blackCount < SENSOR_COUNT) {
+            if (!branchCommitActive_) {
+                branchCommitActive_ = true;
+                branchCommitStartedAt_ = nowUs;
+                branchCommitSide_ = LINE_HEX_PREFER_RIGHT ? 1 : -1;
+            }
+            if (nowUs - branchCommitStartedAt_ < LINE_HEX_COMMIT_MAX_US) {
+                const float chosenPos = branchCommitSide_ > 0 ? line.rightClusterPos : line.leftClusterPos;
+                line.reading = LineReading::Position;
+                line.position = chosenPos;
+                line.confidence = std::max(line.confidence, 0.85f);
+                line.signal = true;
+                line.outer = std::abs(chosenPos) >= 1.4f;
+                line.sharpCorner = false;
+            }
+        }
+    }
+
     if (line.reading == LineReading::Position) {
         mapValidSamples_ = std::min(mapValidSamples_ + 1, LINE_REACQUIRE_SAMPLES);
         if (mapValidSamples_ == LINE_REACQUIRE_SAMPLES) mapBlindUs_ = 0;
@@ -464,68 +806,27 @@ FollowOutput LineFollower::control(const LineObservation& line, const TuningPara
     }
     if (line.reading != LineReading::Position) {
         pendingBranchDir_ = 0;
+        pendingCenterClearUs_ = 0;
         const bool latchedCorner = cornerLatchDirection_ != 0 && (nowUs - cornerLatchAt_ <= 150000u);
         const bool allowAllBlack = latchedCorner && line.blackCount == SENSOR_COUNT;
-        if (line.reading == LineReading::Ambiguous && holdThinBorder) {
-            bumpCrossUs_ = 0;
-            finishBorderUs_ += dtUs;
+        const bool inInvertedBorder = digital && !interrupted_ && !allowAllBlack &&
+                                      line.reading == LineReading::Ambiguous &&
+                                      line.blackCount == SENSOR_COUNT &&
+                                      (invertedZoneActive_ || (launchedFromBox_ && runTimeUs_ < LINE_FINISH_MARKER_MIN_RUN_US)) &&
+                                      invertedBorderUs_ < LINE_FINISH_BORDER_HOLD_US;
+        if (inInvertedBorder) {
+            invertedBorderUs_ += dtUs;
             ambiguity_ = false;
             straightUs_ = 0;
             finishMarkerUs_ = 0;
-            return driveFinishStraight(output, false, inStartExitBorder && !inFinishApproach);
-        }
-        const bool wideBumpPattern = line.blackCount == SENSOR_COUNT ||
-                                     (line.black[0] && line.black[4] && line.blackCount >= 3);
-        const bool eligibleBump = line.reading == LineReading::Ambiguous && digital && !interrupted_ &&
-                                  wideBumpPattern &&
-                                  (bumpSlowUs_ > 0 ||
-                                   (bumpGraceUs_ > 0 && (line.blackCount == SENSOR_COUNT || cornerLatchDirection_ == 0)));
-        if (eligibleBump) {
-            cornerLatchDirection_ = 0;
-            pendingBranchDir_ = 0;
-            bumpCrossUs_ += dtUs;
-            if (line.blackCount == SENSOR_COUNT && runTimeUs_ >= LINE_FINISH_MARKER_MIN_RUN_US &&
-                effectiveTravel_ >= LINE_FINISH_MARKER_MIN_TRAVEL) {
-                finishMarkerUs_ += dtUs;
-            } else {
-                finishMarkerUs_ = 0;
-            }
-            if (bumpCrossUs_ < LINE_BUMP_CROSS_US) {
-                if (!inBumpPulse_ && (bumpCount_ == 0 || bumpClearUs_ >= 60000u)) {
-                    ++bumpCount_;
-                    inBumpPulse_ = true;
-                    bumpClearUs_ = 0;
-                }
-                bumpSlowUs_ = LINE_BUMP_HOLD_US;
-                output.bumpActive = true;
-                ambiguity_ = false;
-                straightUs_ = 0;
-                finishBoxProbing_ = false;
-                output.state = FollowState::Tracking;
-                output.error = 0.0f;
-                const float bumpTarget = std::min(static_cast<float>(settings.speed),
-                                                  static_cast<float>(settings.bumpSpeed));
-                base_ = std::clamp(bumpTarget, std::max(0.0f, base_ - 12000.0f * dt), base_ + 4000.0f * dt);
-                output.base = base_;
-                const float bumpTrim = base_ < 20.0f ? 0.0f :
-                                       std::clamp(static_cast<float>(settings.trim), -base_ * 0.25f, base_ * 0.25f);
-                const float bound = steeringLimit(wheelCeiling(settings), 0);
-                pid_.configure({settings.kp, 0.0f, settings.kd, PID_INTEGRAL_LIMIT, bound});
-                const auto pid = pid_.updateWithRate(0.0f, 0.0f, dt, bumpTrim);
-                if (!pid.valid) { output.fault = "PID_INVALID"; return output; }
-                output.p = pid.p;
-                output.i = pid.i;
-                output.d = pid.d;
-                return finishStep(drive(output, pid.output, 0, nowUs, settings), true);
-            }
-        } else {
-            bumpCrossUs_ = 0;
+            return driveFinishStraight(output, false, false);
         }
         if (line.reading == LineReading::Ambiguous && line.blackCount == SENSOR_COUNT && !allowAllBlack &&
             runTimeUs_ >= LINE_FINISH_MARKER_MIN_RUN_US && effectiveTravel_ >= LINE_FINISH_MARKER_MIN_TRAVEL) {
             finishBoxProbing_ = false;
+            finishBoxTravelMm_ = 0.0f;
             straightUs_ = 0;
-            if (!eligibleBump) finishMarkerUs_ += dtUs;
+            finishMarkerUs_ += dtUs;
             base_ = 0;
             motorSigns_ = {};
             output.state = FollowState::Ambiguous;
@@ -539,6 +840,7 @@ FollowOutput LineFollower::control(const LineObservation& line, const TuningPara
                                      (line.blackCount < SENSOR_COUNT || allowAllBlack);
         if (cornerAmbiguous) {
             finishBoxProbing_ = false;
+            finishBoxTravelMm_ = 0.0f;
             straightUs_ = 0;
             if (!ambiguity_) ambiguityAt_ = nowUs;
             ambiguity_ = true;
@@ -546,13 +848,13 @@ FollowOutput LineFollower::control(const LineObservation& line, const TuningPara
             if (nowUs - ambiguityAt_ < cornerAmbigLimit) {
                 output.state = FollowState::Tracking;
                 curveLevel_ = 1.0f;
-                base_ = std::min(static_cast<float>(pivotFwdLimit) * 0.22f, 28.0f);
+                base_ = std::min(settings.speed * 0.24f, 26.0f);
                 output.base = base_;
                 output.error = static_cast<float>(direction_) * 2.0f;
                 const float shapedError = shapeDigitalError(output.error);
-                const int reverse = pivotRevLimit;
+                const int reverse = direction_ > 0 ? 0 : std::min(MAX_SPEED, LINE_REVERSE_PWM_LIMIT);
                 const float bound = std::min(steeringLimit(wheelCeiling(settings), reverse),
-                                             static_cast<float>(pivotFwdLimit));
+                                             direction_ > 0 ? 78.0f : static_cast<float>(MAX_SPEED));
                 pid_.configure({settings.kp, 0.0f, settings.kd, PID_INTEGRAL_LIMIT, bound});
                 const auto pid = pid_.updateWithRate(shapedError, 0.0f, dt, 0.0f);
                 if (!pid.valid) { output.fault = "PID_INVALID"; return output; }
@@ -562,10 +864,10 @@ FollowOutput LineFollower::control(const LineObservation& line, const TuningPara
                 return finishStep(drive(output, pid.output, reverse, nowUs, settings), false);
             }
         }
+        const bool finishApproachReady = inFinishApproach && !lastOuter_ &&
+                                         (!launchedFromBox_ || speedBumpBars_ >= 1 || noEdgeUs_ >= LINE_FINISH_BOX_APPROACH_US);
         const bool finishBoxEligible = line.reading == LineReading::Missing && digital && !interrupted_ &&
-                                       (inFinishApproach ||
-                                        (bumpCount_ >= 3 && hasValidHistory_ && !lastOuter_ &&
-                                         std::abs(lastError_) <= 1.05f && noEdgeUs_ >= 100000u) ||
+                                       (finishApproachReady ||
                                         (courseStage_ == 3 && hasValidHistory_ && !lastOuter_ &&
                                          std::abs(lastError_) <= 1.05f &&
                                          runTimeUs_ >= LINE_FINISH_BOX_MIN_RUN_US &&
@@ -576,13 +878,17 @@ FollowOutput LineFollower::control(const LineObservation& line, const TuningPara
             if (!finishBoxProbing_) {
                 finishBoxProbing_ = true;
                 finishBoxStartedAt_ = nowUs;
+                finishBoxTravelMm_ = 0.0f;
             }
+            finishBoxTravelMm_ += std::max(0.0f, routeSpeedMmS_) * dt;
             finishBorderUs_ = 0;
+            inSpeedBumpBar_ = false;
             ambiguity_ = false;
             straightUs_ = 0;
             gapBridging_ = false;
+            curvedGapActive_ = false;
             const unsigned blankUs = nowUs - finishBoxStartedAt_;
-            if (blankUs >= LINE_FINISH_BOX_BLANK_US) {
+            if (blankUs >= LINE_FINISH_BOX_BLANK_US || finishBoxTravelMm_ >= LINE_FINISH_BOX_TARGET_MM) {
                 base_ = 0;
                 motorSigns_ = {};
                 output.state = FollowState::Tracking;
@@ -592,10 +898,47 @@ FollowOutput LineFollower::control(const LineObservation& line, const TuningPara
             return driveFinishStraight(output, blankUs >= LINE_FINISH_BOX_BLANK_US - LINE_FINISH_BOX_DECEL_US);
         }
         finishBoxProbing_ = false;
-        // Use the START-anchored outer route during a short optical dropout.
-        // Finish-box, marker and latched intersection handling above take precedence.
+        finishBoxTravelMm_ = 0.0f;
+        // Curved "Mat line" open-loop curvature hold takes precedence over legacy hrc::route bridging.
+        if (line.reading == LineReading::Missing && digital && !interrupted_ &&
+            hasValidHistory_ && launchedFromBox_ && curvedGapEligible_ && !lastSharpCorner_ &&
+            (!lastOuter_ || curveLevel_ >= 0.35f)) {
+            if (!gapBridging_) {
+                gapBridging_ = true;
+                gapStartedAt_ = nowUs;
+            }
+            if (nowUs - gapStartedAt_ < LINE_CURVE_GAP_BRIDGE_US) {
+                curvedGapActive_ = true;
+                hasCurvedGap_ = true;
+                lastCurvedGapAt_ = nowUs;
+                ambiguity_ = false;
+                straightUs_ = 0;
+                output.state = FollowState::Tracking;
+                const float rawVirtual = (std::abs(lastError_) >= 0.35f) ? lastError_ : curveError_;
+                const float virtualError = std::clamp(rawVirtual, -1.2f, 1.2f);
+                derivative_ -= dt / (LINE_DERIVATIVE_TAU_S + dt) * derivative_;
+                curveLevel_ = std::max(curveLevel_, std::min(1.0f, std::abs(virtualError) / 1.8f));
+                const float target = std::min(static_cast<float>(settings.speed),
+                                              std::clamp(settings.speed * 0.72f, 95.0f, 115.0f));
+                base_ = std::clamp(target, std::max(0.0f, base_ - 1500.0f * dt), base_ + 400.0f * dt);
+                output.base = base_;
+                output.error = virtualError;
+                const float shapedError = shapeDigitalError(virtualError);
+                const float bound = steeringLimit(wheelCeiling(settings), 0);
+                pid_.configure({settings.kp, PID_KI, settings.kd, PID_INTEGRAL_LIMIT, bound});
+                const auto pid = pid_.updateWithRate(shapedError, derivative_, dt, 0.0f);
+                if (!pid.valid) { output.fault = "PID_INVALID"; return output; }
+                output.p = pid.p;
+                output.i = pid.i;
+                output.d = pid.d;
+                return finishStep(drive(output, pid.output, 0, nowUs, settings), false);
+            }
+        }
+        // Use the START-anchored outer route during a short optical dropout on initial straight only.
         if (digital && launchedFromBox_ && hasValidHistory_ && !interrupted_ &&
             line.reading == LineReading::Missing && !lastOuter_ &&
+            !curvedGapEligible_ && std::abs(curveError_) < 0.15f &&
+            courseStage_ == 0 && routeSegment_ == 0 &&
             routeSegment_ < hrc::segmentCount && hrc::route[routeSegment_].lengthMm > 0 &&
             (hrc::route[routeSegment_].turnRad == 0 ? std::abs(lastError_) < 0.5f :
              sign(lastError_) == sign(hrc::route[routeSegment_].turnRad)) &&
@@ -658,6 +1001,15 @@ FollowOutput LineFollower::control(const LineObservation& line, const TuningPara
             }
         }
         straightUs_ = 0;
+        curvedGapActive_ = false;
+        curvedGapEligible_ = false;
+        curvedHoldUs_ = 0;
+        inSpeedBumpBar_ = false;
+        if (courseStage_ == 3 && speedBumpBars_ == 0 && !finishBoxProbing_) {
+            finishApproachArmed_ = false;
+            finishApproachLatched_ = false;
+            noEdgeUs_ = 0;
+        }
         if (!interrupted_) {
             interrupted_ = true;
             interruptedAt_ = gapBridging_ ? gapStartedAt_ : nowUs;
@@ -705,58 +1057,49 @@ FollowOutput LineFollower::control(const LineObservation& line, const TuningPara
                                        interruptedAt_ - digitalEdgeAt_ <= 250000u;
         const unsigned primarySearchUs = recentDigitalEdge ? LINE_DO_EDGE_SEARCH_US : LINE_PRIMARY_SEARCH_US;
         const int direction = unavailableUs < primarySearchUs ? direction_ : -direction_;
-        const bool turnLeft = direction < 0;
-        const unsigned outerWheel = turnLeft ? 1u : 0u;
-        const unsigned innerWheel = turnLeft ? 0u : 1u;
-        const unsigned outerStartIdx = 2u * outerWheel;
-        const unsigned innerRevStartIdx = 2u * innerWheel + 1u;
-        int fwdEffort = pivotFwdLimit;
-        int revEffort = pivotRevLimit;
-        if (settings.start[outerStartIdx] > 0) {
-            fwdEffort = std::min(LINE_SEARCH_PWM_LIMIT,
-                                 std::max(fwdEffort, settings.start[outerStartIdx] + (recentDigitalEdge ? 35 : 20)));
+        int effort = std::min(settings.speed, LINE_SEARCH_PWM_LIMIT);
+        if (direction < 0) {
+            if (settings.start[2] > 0) {
+                effort = std::min(LINE_SEARCH_PWM_LIMIT,
+                                  std::max(effort, settings.start[2] + (recentDigitalEdge ? 85 : 65)));
+            } else if (recentDigitalEdge) {
+                effort = std::min(LINE_SEARCH_PWM_LIMIT, std::max(effort, settings.speed + 30));
+            }
+            output.correction = static_cast<float>(direction * effort);
+            // Search to the left by advancing the outside wheel.
+            motorSigns_[0] = 0;
+            output.right = std::min(wheelDuty(effort, 1, nowUs, settings), LINE_SEARCH_PWM_LIMIT);
+            if (output.right > LINE_LEFT_INNER_PWM) output.left = LINE_LEFT_INNER_PWM;
+            else output.right = 0;
+            return finishStep(output, false);
         }
-        if (settings.start[innerRevStartIdx] > 0) {
+        // A rightward search can pivot with the right wheel in reverse.
+        int leftEffort = effort;
+        int revEffort = std::min(effort, LINE_REVERSE_PWM_LIMIT);
+        if (settings.start[0] > 0) {
+            leftEffort = std::min(LINE_SEARCH_PWM_LIMIT,
+                                  std::max(std::min(effort, 125),
+                                           settings.start[0] + (recentDigitalEdge ? 40 : 25)));
             revEffort = std::min(LINE_REVERSE_PWM_LIMIT,
-                                 std::max(revEffort, settings.start[innerRevStartIdx] + (recentDigitalEdge ? 25 : 15)));
+                                 settings.start[3] + (recentDigitalEdge ? 30 : 20));
+        } else if (recentDigitalEdge) {
+            leftEffort = std::min(LINE_SEARCH_PWM_LIMIT, std::max(effort, settings.speed + 25));
+            revEffort = std::min(leftEffort, LINE_REVERSE_PWM_LIMIT);
         }
-        const int outerCmd = std::clamp(wheelDuty(static_cast<float>(fwdEffort), outerWheel, nowUs, settings),
-                                        0, LINE_SEARCH_PWM_LIMIT);
-        const int innerCmd = std::clamp(wheelDuty(-static_cast<float>(revEffort), innerWheel, nowUs, settings),
-                                        -LINE_REVERSE_PWM_LIMIT, 0);
-        output.correction = static_cast<float>(direction * fwdEffort);
-        if (outerCmd == 0 || innerCmd == 0) {
-            output.left = output.right = 0;
-        } else if (turnLeft) {
-            output.left = innerCmd;
-            output.right = outerCmd;
-        } else {
-            output.left = outerCmd;
-            output.right = innerCmd;
-        }
+        output.correction = static_cast<float>(direction * leftEffort);
+        output.left = std::clamp(wheelDuty(leftEffort, 0, nowUs, settings), 0, LINE_SEARCH_PWM_LIMIT);
+        output.right = std::clamp(wheelDuty(-revEffort, 1, nowUs, settings), -LINE_REVERSE_PWM_LIMIT, 0);
+        if (output.left == 0 || output.right == 0) output.left = output.right = 0;
         return finishStep(output, false);
     }
 
-    bumpCrossUs_ = 0;
-    inBumpPulse_ = false;
-    bumpClearUs_ = std::min(bumpClearUs_ + dtUs, 5000000u);
-    if (digital && gapBridging_ && (nowUs - gapStartedAt_ >= 10000u) &&
-        (bumpSlowUs_ > 0 || straightUs_ >= LINE_STRAIGHT_BOOST_DELAY_US) &&
-        std::abs(line.position) <= 0.6f) {
-        bumpSlowUs_ = LINE_BUMP_HOLD_US;
-        output.bumpActive = true;
-    }
-    if (holdThinBorder && (line.sharpCorner || line.blackCount >= 3)) {
-        finishBorderUs_ += dtUs;
-        ambiguity_ = false;
-        straightUs_ = 0;
-        finishMarkerUs_ = 0;
-        return driveFinishStraight(output, false, inStartExitBorder && !inFinishApproach);
-    }
     finishBorderUs_ = 0;
+    inSpeedBumpBar_ = false;
     gapBridging_ = false;
+    curvedGapActive_ = false;
     ambiguity_ = false;
     finishBoxProbing_ = false;
+    finishBoxTravelMm_ = 0.0f;
     finishMarkerUs_ = 0;
     hasValidHistory_ = true;
     output.error = INVERT_PID_ERROR ? -line.position : line.position;
@@ -765,83 +1108,20 @@ FollowOutput LineFollower::control(const LineObservation& line, const TuningPara
         noEdgeUs_ = 0;
     } else if (!interrupted_ && magnitude <= 1.1f) {
         noEdgeUs_ = std::min(noEdgeUs_ + dtUs, 5000000u);
-        if (digital && noEdgeUs_ >= 220000u && magnitude <= 0.65f) {
-            bumpGraceUs_ = 25000u;
-        }
     }
-    if (digital && !interrupted_ &&
-        ((bumpCount_ >= 3 && noEdgeUs_ >= 100000u) ||
-         (courseStage_ == 3 && runTimeUs_ >= LINE_FINISH_BOX_MIN_RUN_US &&
-          effectiveTravel_ >= LINE_FINISH_BOX_MIN_TRAVEL &&
-          noEdgeUs_ >= LINE_FINISH_BOX_APPROACH_US)) &&
-        !line.outer && !line.sharpCorner && magnitude <= 1.05f) {
+    if (digital && !interrupted_ && courseStage_ == 3 &&
+        runTimeUs_ >= LINE_FINISH_BOX_MIN_RUN_US &&
+        effectiveTravel_ >= LINE_FINISH_BOX_MIN_TRAVEL &&
+        !line.outer && !line.sharpCorner && magnitude <= 1.05f &&
+        (noEdgeUs_ >= LINE_FINISH_BOX_APPROACH_US ||
+         (finishApproachArmed_ && finishApproachLatched_ &&
+          (nowUs - finishApproachLatchAt_ <= LINE_FINISH_APPROACH_LATCH_US)))) {
         finishApproachArmed_ = true;
         finishApproachAt_ = nowUs;
-    }
-    if (digital && !interrupted_) {
-        const int turnDir = (line.outer || line.sharpCorner || magnitude >= 1.0f) ? sign(output.error) : 0;
-        if (turnDir != 0) {
-            gearStraightUs_ = 0;
-            if (lastTurnDir_ != 0 && turnDir == -lastTurnDir_ &&
-                (nowUs - lastTurnAt_ <= LINE_GEAR_FLIP_WINDOW_US)) {
-                gearFlipCount_ = std::min(gearFlipCount_ + 1, 10u);
-                if (gearFlipCount_ >= 2) {
-                    gearModeUs_ = LINE_GEAR_HOLD_US;
-                    output.gearActive = true;
-                }
-            } else if (lastTurnDir_ != 0 && (nowUs - lastTurnAt_ > LINE_GEAR_FLIP_WINDOW_US)) {
-                gearFlipCount_ = 0;
-            }
-            lastTurnDir_ = turnDir;
-            lastTurnAt_ = nowUs;
-        } else if (magnitude <= 0.40f && !line.outer && !line.sharpCorner) {
-            gearStraightUs_ = std::min(gearStraightUs_ + dtUs, 2000000u);
-            if (gearStraightUs_ >= LINE_GEAR_EXIT_STRAIGHT_US) {
-                gearModeUs_ = 0;
-                gearFlipCount_ = 0;
-                output.gearActive = false;
-            }
-        }
     }
     const auto finishPosition = [&](FollowOutput result) {
         return finishStep(result, true);
     };
-    const bool leftCornerEntry = line.black[2] && line.black[0] && !line.black[4];
-    const bool rightCornerEntry = line.black[2] && line.black[4] && !line.black[0];
-    const bool isBranchOrCornerEntry = digital && !interrupted_ && cornerLatchDirection_ == 0 &&
-                                       gearModeUs_ == 0 &&
-                                       line.sharpCorner && (leftCornerEntry || rightCornerEntry) &&
-                                       (pendingBranchDir_ != 0 ||
-                                        (line.blackCount <= 3 && !lastOuter_ &&
-                                         std::abs(lastError_) <= 0.75f));
-    if (interrupted_ || !isBranchOrCornerEntry) {
-        if (!line.outer && !line.sharpCorner && magnitude <= 0.6f) pendingBranchDir_ = 0;
-    } else {
-        if (pendingBranchDir_ == 0) {
-            pendingBranchDir_ = sign(output.error);
-            pendingBranchAt_ = nowUs;
-        }
-        direction_ = pendingBranchDir_;
-        digitalEdgeDirection_ = pendingBranchDir_;
-        digitalEdgeAt_ = nowUs;
-        lastOuter_ = true;
-        if (nowUs - pendingBranchAt_ < LINE_CORNER_PROBE_US) {
-            straightUs_ = 0;
-            output.state = FollowState::Tracking;
-            output.error = 0.0f;
-            const float target = std::min(settings.speed * 0.72f, 115.0f);
-            base_ = std::clamp(target, std::max(0.0f, base_ - 6000.0f * dt), base_ + 400.0f * dt);
-            output.base = base_;
-            const float bound = steeringLimit(wheelCeiling(settings), 0);
-            pid_.configure({settings.kp, PID_KI, settings.kd, PID_INTEGRAL_LIMIT, bound});
-            const auto pid = pid_.updateWithRate(0.0f, 0.0f, dt, 0.0f);
-            if (!pid.valid) { output.fault = "PID_INVALID"; return output; }
-            output.p = pid.p;
-            output.i = pid.i;
-            output.d = pid.d;
-            return finishPosition(drive(output, pid.output, 0, nowUs, settings));
-        }
-    }
     if (digital && !interrupted_ && cornerLatchDirection_ != 0 && (nowUs - cornerLatchAt_ <= 200000u)) {
         if (!line.sharpCorner) {
             cornerLatchDirection_ = 0;
@@ -850,18 +1130,19 @@ FollowOutput LineFollower::control(const LineObservation& line, const TuningPara
             pendingBranchDir_ = 0;
             output.state = FollowState::Tracking;
             curveLevel_ = 1.0f;
-            base_ = std::min(static_cast<float>(pivotFwdLimit) * 0.22f, 28.0f);
+            base_ = std::min(settings.speed * 0.24f, 26.0f);
             output.base = base_;
             output.error = static_cast<float>(cornerLatchDirection_) * 2.0f;
             direction_ = cornerLatchDirection_;
             digitalEdgeDirection_ = cornerLatchDirection_;
             digitalEdgeAt_ = nowUs;
             lastOuter_ = true;
+            lastSharpCorner_ = true;
             ambiguity_ = false;
             const float shapedError = shapeDigitalError(output.error);
-            const int reverse = pivotRevLimit;
+            const int reverse = cornerLatchDirection_ > 0 ? 0 : std::min(MAX_SPEED, LINE_REVERSE_PWM_LIMIT);
             const float bound = std::min(steeringLimit(wheelCeiling(settings), reverse),
-                                         static_cast<float>(pivotFwdLimit));
+                                         cornerLatchDirection_ > 0 ? 78.0f : static_cast<float>(MAX_SPEED));
             pid_.configure({settings.kp, 0.0f, settings.kd, PID_INTEGRAL_LIMIT, bound});
             const auto pid = pid_.updateWithRate(shapedError, 0.0f, dt, 0.0f);
             if (!pid.valid) { output.fault = "PID_INVALID"; return output; }
@@ -873,6 +1154,7 @@ FollowOutput LineFollower::control(const LineObservation& line, const TuningPara
     }
     const bool digitalEdge = digital && (line.outer || line.sharpCorner) && magnitude >= DIGITAL_SHARP_EDGE_POSITION;
     lastOuter_ = line.outer || line.sharpCorner;
+    lastSharpCorner_ = line.sharpCorner;
     if (interrupted_) {
         if (nowUs - interruptedAt_ >= LINE_LOSS_LIMIT_US) {
             output.fault = "LINE_LOST_TIMEOUT";
@@ -928,8 +1210,22 @@ FollowOutput LineFollower::control(const LineObservation& line, const TuningPara
         curveLevel_ = std::max(curveLevel_, instCurve);
     } else if (instCurve > curveLevel_) {
         curveLevel_ = std::min(1.0f, curveLevel_ + (instCurve - curveLevel_) * std::min(1.0f, dt / 0.025f));
-    } else if (magnitude <= 1.0f) {
-        curveLevel_ = std::max(instCurve, curveLevel_ - dt / 0.18f);
+    } else if (magnitude <= 0.25f) {
+        curveLevel_ = std::max(0.0f, curveLevel_ - dt / 0.32f);
+    }
+    if (!line.sharpCorner && !interrupted_) {
+        constexpr float curveTauS = 0.08f;
+        curveError_ += (dt / (curveTauS + dt)) * (output.error - curveError_);
+        if (curveLevel_ >= 0.25f && std::abs(curveError_) >= 0.15f) {
+            curvedHoldUs_ = std::min(curvedHoldUs_ + dtUs, 500000u);
+            if (curvedHoldUs_ >= LINE_CURVE_GAP_ARM_US) curvedGapEligible_ = true;
+        } else {
+            const unsigned decay = 2 * dtUs;
+            curvedHoldUs_ = curvedHoldUs_ > decay ? curvedHoldUs_ - decay : 0;
+            if (curvedHoldUs_ == 0 || (curveLevel_ < 0.20f && std::abs(curveError_) < 0.12f)) {
+                curvedGapEligible_ = false;
+            }
+        }
     }
     // At cruising duty the digital array can move from center to an edge in two steps.
     // Anticipate outward motion for braking only, leaving PID on the measured position.
@@ -939,8 +1235,7 @@ FollowOutput LineFollower::control(const LineObservation& line, const TuningPara
     const float risk = std::max({unit((magnitude + lookahead) / 1.9f), unit(std::abs(derivative_) / 22.0f) * 0.75f,
                                  unit((0.68f - line.confidence) / 0.50f), line.outer ? 0.65f : 0.0f,
                                  digital ? curveLevel_ * 0.55f : 0.0f});
-    if (digital && bumpSlowUs_ == 0 && gearModeUs_ == 0 &&
-        output.state == FollowState::Tracking && magnitude <= 0.15f &&
+    if (digital && output.state == FollowState::Tracking && magnitude <= 0.15f &&
         !line.outer && !line.sharpCorner && curveLevel_ < 0.20f) {
         straightUs_ = std::min(straightUs_ + dtUs, 5000000u);
     } else {
@@ -949,17 +1244,16 @@ FollowOutput LineFollower::control(const LineObservation& line, const TuningPara
     const bool fastDrift = digital && base_ > 80.0f && magnitude >= 1.35f &&
                            sign(derivative_) == sign(output.error) && std::abs(derivative_) >= 9.0f;
     float target = settings.speed * (1.0f - (digital ? 0.60f : 0.62f) * risk);
-    if (digital && bumpSlowUs_ == 0 && gearModeUs_ == 0 &&
-        straightUs_ >= LINE_STRAIGHT_BOOST_DELAY_US && magnitude <= 0.15f &&
-        risk < 0.25f && (settings.speed < 135 || runTimeUs_ >= 900000u)) {
+    if (digital && straightUs_ >= LINE_STRAIGHT_BOOST_DELAY_US && magnitude <= 0.15f && risk < 0.25f &&
+        (settings.speed < 135 || runTimeUs_ >= 900000u)) {
         const float boostCap = static_cast<float>(std::min(MAX_SPEED - 10, settings.speed + LINE_STRAIGHT_BOOST_PWM));
         const float boostElapsedS = (straightUs_ - LINE_STRAIGHT_BOOST_DELAY_US) * 0.000001f;
         const float straightTarget = std::min(boostCap, static_cast<float>(settings.speed) + LINE_STRAIGHT_BOOST_RATE * boostElapsedS);
         target = std::max(target, straightTarget * (1.0f - 0.5f * risk));
     }
     if (digital) {
-        if (line.sharpCorner) target = std::min(target, std::min(static_cast<float>(pivotFwdLimit) * 0.22f, 28.0f));
-        else if (line.outer || magnitude >= 1.4f) target = std::min(target, std::min(static_cast<float>(pivotFwdLimit) * 0.34f, 40.0f));
+        if (line.sharpCorner) target = std::min(target, std::min(settings.speed * 0.24f, 26.0f));
+        else if (line.outer || magnitude >= 1.4f) target = std::min(target, std::min(settings.speed * 0.38f, 36.0f));
         else if (fastDrift) target = std::min(target, std::min(settings.speed * 0.52f, 56.0f));
         else if (magnitude >= 0.9f) {
             target = std::min(target, std::min(settings.speed * 0.72f, 118.0f));
@@ -967,14 +1261,6 @@ FollowOutput LineFollower::control(const LineObservation& line, const TuningPara
                 target = std::max(target, std::min(settings.speed * 0.80f, 132.0f));
             }
         }
-    }
-    if (gearModeUs_ > 0) {
-        output.gearActive = true;
-        target = std::min(target, std::max(85.0f, static_cast<float>(pivotFwdLimit) * 0.85f));
-    }
-    if (bumpSlowUs_ > 0) {
-        output.bumpActive = true;
-        target = std::min(target, static_cast<float>(settings.bumpSpeed));
     }
     if (output.state == FollowState::Recover) {
         target = std::min(target, std::min(settings.speed * 0.64f, 108.0f));
@@ -995,9 +1281,8 @@ FollowOutput LineFollower::control(const LineObservation& line, const TuningPara
     if (digital && (line.outer || line.sharpCorner || magnitude >= 1.4f) && target < base_) {
         base_ = target;
     } else {
-        float maxDrop = fastDrift ? 18000.0f * dt :
+        const float maxDrop = fastDrift ? 18000.0f * dt :
                               ((digital && magnitude >= 0.9f) ? 14000.0f * dt : (4000.0f + 20000.0f * lookahead) * dt);
-        if (bumpSlowUs_ > 0 && base_ > settings.bumpSpeed) maxDrop = std::max(maxDrop, 12000.0f * dt);
         const float maxRise = (base_ < 1.0f) ? 2400.0f * dt
                                              : ((digital && curveLevel_ > 0.2f) ? 420.0f * dt : 1100.0f * dt);
         base_ = std::clamp(target, std::max(0.0f, base_ - maxDrop), base_ + maxRise);
@@ -1014,14 +1299,12 @@ FollowOutput LineFollower::control(const LineObservation& line, const TuningPara
     const float edgeEnter = digital ? DIGITAL_SHARP_EDGE_POSITION : LINE_EDGE_REVERSE_ENTER;
     reverseAtEdge_ = ((line.outer || line.sharpCorner) && sign(demand) == sign(output.error) &&
                       magnitude >= (reverseAtEdge_ ? LINE_EDGE_REVERSE_EXIT : edgeEnter)) || fastDrift;
-    const int reverse = (interrupted_ || reverseAtEdge_) ? pivotRevLimit : 0;
+    const bool rightSharpCorner = digital && !interrupted_ && line.sharpCorner && output.error > 0.0f;
+    const int reverse = (interrupted_ || (!rightSharpCorner && reverseAtEdge_)) ? std::min(MAX_SPEED, LINE_REVERSE_PWM_LIMIT) : 0;
     const float bound = steeringLimit(wheelCeiling(settings), reverse);
     // While reacquiring, cap steering at the reverse limit so there is no forward demand.
-    // On sharp edges/corners, keep turn <= base_ + reverse so drive() does not pull base_ upward.
     const float pidLimit = interrupted_ ? std::min(bound, static_cast<float>(reverse))
-                                        : ((reverseAtEdge_ || line.sharpCorner)
-                                               ? std::min(bound, base_ + static_cast<float>(reverse))
-                                               : bound);
+                                        : (rightSharpCorner ? std::min(bound, 78.0f) : bound);
     pid_.configure({settings.kp, ki, settings.kd, PID_INTEGRAL_LIMIT, pidLimit});
     const auto pid = pid_.updateWithRate(shapedError, derivative_, dt, trim);
     if (!pid.valid) { output.fault = "PID_INVALID"; return output; }
