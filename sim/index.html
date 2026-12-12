@@ -21,14 +21,7 @@
     <fieldset id="tracks" class="tracks" disabled>
       <legend>Bài chạy</legend>
       <div class="track-buttons">
-        <button type="button" data-track="qual2026" aria-pressed="false">Vòng loại 2026 (4×3 m)</button>
-        <button type="button" data-track="hust_full" aria-pressed="false">HUST đầy đủ + Gờ + Đích</button>
         <button type="button" data-track="hrc2026" aria-pressed="true">Sa bàn HRC 2026</button>
-        <button type="button" data-track="hust90" aria-pressed="false">Góc 90° HUST</button>
-        <button type="button" data-track="gear" aria-pressed="false">Răng cưa R18.2</button>
-        <button type="button" data-track="bumps" aria-pressed="false">3 Gờ giảm tốc</button>
-        <button type="button" data-track="hexagon" aria-pressed="false">3 Lục giác 400 mm</button>
-        <button type="button" data-track="invert" aria-pressed="false">Đảo màu 350 mm</button>
         <button type="button" data-track="straight" aria-pressed="false">Thẳng 1 m</button>
         <button type="button" data-track="curve" aria-pressed="false">Cua R100</button>
         <button type="button" data-track="corner" aria-pressed="false">Góc nhọn</button>
@@ -44,7 +37,7 @@
         <div class="board-header">
           <div>
             <h2 id="track-title">Sa bàn HRC 2026</h2>
-            <p id="track-description">Sa bàn 2000 × 2000 mm: 6 cua R80, vòng R500, 2 góc vuông 90° và nhánh chữ T.</p>
+            <p id="track-description">Sa bàn 4000 × 3000 mm: 2 cua R175, đảo màu 350 mm, 3 lục giác 400 mm, bánh răng R231 + mất line, vòng R218, 4 nhánh STOP, HUST 720 mm, 3 gờ giảm tốc và ô Finish 300 × 300 mm.</p>
           </div>
           <span id="run-state" class="run-state" role="status">Đang tải</span>
         </div>
@@ -55,6 +48,7 @@
           <span><i class="sample-line"></i> Line 18 mm</span>
           <span><i class="sample-trace"></i> Quỹ đạo xe</span>
           <span id="checkpoint-key"><i class="sample-marker"></i> Mốc kiểm tra</span>
+          <span id="stop-key"><i style="border-top-color:#c82e2e"></i> Nhánh cụt STOP</span>
         </div>
         <div class="playback">
           <div class="playback-controls">
@@ -78,8 +72,6 @@
               <label for="kp">KP <input id="kp" type="number" min="0" max="1000" step="any" required disabled></label>
               <label for="kd">KD <input id="kd" type="number" min="0" max="1000" step="any" required disabled></label>
               <label for="speed">PWM nền <input id="speed" type="number" min="1" step="1" required disabled></label>
-              <label for="pivot">Cua 90° (PIVOT) <input id="pivot" type="number" min="1" step="1" required disabled></label>
-              <label for="bump">Leo gờ (BUMP) <input id="bump" type="number" min="1" step="1" required disabled></label>
             </div>
             <p id="settings-note" class="settings-note">Giới hạn lượt chạy 5,00 s.</p>
           </form>
@@ -104,10 +96,7 @@
             <div><dt>Sai số PID</dt><dd id="error">0,00</dd></div>
             <div><dt>Quãng đường</dt><dd id="distance">0 mm</dd></div>
             <div><dt>Trạng thái line</dt><dd id="line">–</dd></div>
-            <div><dt>Gờ giảm tốc</dt><dd id="bump-state">–</dd></div>
-            <div><dt>Bánh răng</dt><dd id="gear-state">–</dd></div>
             <div><dt>Mã dừng</dt><dd id="stop">–</dd></div>
-            <div><dt>Log lỗi</dt><dd id="error-log">–</dd></div>
           </dl>
         </section>
       </aside>

@@ -15,6 +15,10 @@ void motorRunRightLineTest(); // Fixed duty, right wheel only.
 void motorForward(int speed);
 // Dừng ngay cả hai motor (thả trôi, không phanh).
 void motorStop();
+// Phanh điện Short Brake cả hai motor (IN1=IN2=HIGH, PWM=255, STBY=HIGH).
+void motorShortBrake();
+// True khi đang giữ trạng thái Short Brake (chưa chuyển về motorStop/driveMotors/fault).
+bool motorIsBraking();
 
 // True only after validated pins and successful PWM initialization.
 bool motorIsReady();

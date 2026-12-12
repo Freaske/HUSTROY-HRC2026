@@ -18,7 +18,7 @@ FIXTURE = dict(zip(
     [18, 19, 21, 22, 23, 25, 26],
 ))
 # Logic/integration expectations (ramp timing, exact duties) assume SPD 60 and no motor dead band.
-IDEAL_MOTOR = {"BASE_SPEED": "60", "LINE_PIVOT_PWM": "60", "LINE_FF_START": "{{0,0,0,0}}", "LINE_FF_SUSTAIN": "{{0,0,0,0}}"}
+IDEAL_MOTOR = {"BASE_SPEED": "60", "LINE_FF_START": "{{0,0,0,0}}", "LINE_FF_SUSTAIN": "{{0,0,0,0}}"}
 
 
 def configure(changes):
@@ -71,7 +71,7 @@ def main():
                    "POWER_ON_LAUNCH_ENABLED": "false", **IDEAL_MOTOR}
         build(folder, enabled)
         for scenario in ["driver", "serial", "arming", "attach-a", "attach-b", "init-write",
-                         "init-stop", "runtime-fault", "stop-fault"]:
+                         "init-stop", "runtime-fault", "stop-fault", "brake-fault"]:
             subprocess.run([str(folder / "test"), scenario], check=True)
         for changes in [{"INVERT_LEFT_MOTOR": "true"}, {"INVERT_RIGHT_MOTOR": "true"},
                         {"LEFT_MOTOR_IS_CHANNEL_A": "false"},
@@ -117,6 +117,8 @@ def main():
             subprocess.run([str(folder / "test"), "system-follow"], check=True)
             if name == "analog":
                 subprocess.run([str(folder / "test"), "system-tuning"], check=True)
+            if name == "digital":
+                subprocess.run([str(folder / "test"), "system-short-brake"], check=True)
             print(f"PASS: integrated {name}", flush=True)
         build(folder, {**sensor_config, "INVERT_LINE_SENSOR": "false",
                        "SENSOR_CALIBRATION_CONFIRMED": "false",

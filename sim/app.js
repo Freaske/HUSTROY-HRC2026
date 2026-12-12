@@ -1,12 +1,5 @@
 const tracks = {
-  qual2026: ["Vòng loại 2026 (4×3 m)", "Sa bàn 4000 × 3000 mm theo CAD: Start → R175 → Đảo màu → 3 Lục giác → Bánh răng → R218 → HUST → 3 Gờ → Finish."],
-  hust_full: ["HUST đầy đủ + Gờ + Đích", "Chữ HUST khối (720 mm, ngã 3 đi thẳng + Pivot Turn 90°) → 3 gờ giảm tốc → ô Finish 300 × 300 mm."],
-  hrc2026: ["Sa bàn HRC 2026", "Sa bàn 2000 × 2000 mm: 6 cua R80, vòng R500, 2 góc vuông 90° và nhánh chữ T."],
-  hust90: ["Góc 90° HUST", "Chuỗi góc vuông 90° trái/phải liên tiếp mô phỏng chữ HUST (giả lập Pivot Turn)."],
-  gear: ["Răng cưa R18.2", "Chuỗi cung răng cưa R18.2–R28.6 nối tiếp xen cung ngoài R74.4–R82.1 theo CAD."],
-  bumps: ["3 Gờ giảm tốc", "Đoạn thẳng có 3 gờ giảm tốc ngang 300 × 18 mm cách nhau 100 mm để kiểm tra giảm tốc."],
-  hexagon: ["3 Lục giác 400 mm", "Chuỗi 3 hình lục giác 400 mm nối tiếp (chờ code chọn nhánh của Phú)."],
-  invert: ["Đảo màu 350 mm", "Vùng nền đen dài 350 mm với vạch trắng giữa 18 mm (chờ code đảo bit của Phú)."],
+  hrc2026: ["Sa bàn HRC 2026", "Sa bàn 4000 × 3000 mm: 2 cua R175, đảo màu 350 mm, 3 lục giác 400 mm, bánh răng R231 + mất line, vòng R218, 4 nhánh STOP, HUST 720 mm, 3 gờ giảm tốc và ô Finish 300 × 300 mm."],
   straight: ["Thẳng 1 m", "Đoạn thẳng từ vị trí xuất phát đến mốc cách 1 m."],
   curve: ["Cua R100", "Cua phải 90° có bán kính 100 mm và mốc sau cua."],
   corner: ["Góc nhọn", "Góc trong 60° với mốc trên đoạn ra."],
@@ -17,11 +10,10 @@ const tracks = {
 
 const elements = Object.fromEntries([
   "tracks", "track-title", "track-description", "board", "run-state", "arm-state", "play", "play-label",
-  "step", "reset", "timeline", "clock", "settings", "settings-note", "kp", "kd", "speed", "pivot", "bump",
-  "sensor-bits", "left", "right", "left-meter", "right-meter", "error", "distance", "line", "bump-state",
-  "gear-state", "stop", "error-log", "checkpoint-key", "alert",
+  "step", "reset", "timeline", "clock", "settings", "settings-note", "kp", "kd", "speed", "sensor-bits",
+  "left", "right", "left-meter", "right-meter", "error", "distance", "line", "stop", "checkpoint-key", "alert",
 ].map(id => [id, document.getElementById(id)]));
-const settingsInputs = [elements.kp, elements.kd, elements.speed, elements.pivot, elements.bump];
+const settingsInputs = [elements.kp, elements.kd, elements.speed];
 const trackButtons = [...elements.tracks.querySelectorAll("button")];
 const lights = [...elements["sensor-bits"].children];
 const ctx = elements.board.getContext("2d");
@@ -57,7 +49,7 @@ function drawSurface(track) {
   ctx.fillStyle = "#f8fafd";
   ctx.fillRect(0, 0, track.width, track.height);
   ctx.fillStyle = "#d7e1ee";
-  const gridStep = track.width > 1600 ? 50 : 25;
+  const gridStep = track.width > 2400 ? 100 : (track.width > 1600 ? 50 : 25);
   for (let x = gridStep; x < track.width; x += gridStep) {
     for (let y = gridStep; y < track.height; y += gridStep) {
       ctx.fillRect(x, y, 2, 2);
@@ -66,22 +58,6 @@ function drawSurface(track) {
   ctx.strokeStyle = "#e0e8f1";
   ctx.lineWidth = 2;
   ctx.strokeRect(24, 24, track.width - 48, track.height - 48);
-  for (const [cx, cy, angle, length, width] of (track.orientedZones || [])) {
-    ctx.save();
-    ctx.translate(cx, cy);
-    ctx.rotate(angle);
-    ctx.fillStyle = "#27384d";
-    ctx.fillRect(-length / 2, -width / 2, length, width);
-    ctx.restore();
-  }
-  ctx.lineWidth = 4;
-  ctx.strokeStyle = "#27384d";
-  for (const path of (track.thinPaths || [])) {
-    ctx.beginPath();
-    ctx.moveTo(...path[0]);
-    for (const point of path.slice(1)) ctx.lineTo(...point);
-    ctx.stroke();
-  }
   ctx.lineWidth = track.lineWidth;
   ctx.lineCap = "round";
   ctx.lineJoin = "round";
@@ -92,56 +68,60 @@ function drawSurface(track) {
     for (const point of path.slice(1)) ctx.lineTo(...point);
     ctx.stroke();
   }
-  for (const [x, y, width, height] of track.zones) {
-    ctx.fillStyle = "#27384d";
-    ctx.fillRect(x, y, width, height);
-    drawLabel(track.lightPaths && track.lightPaths.length ? "ĐẢO MÀU · 350 mm" : "Ô ĐÍCH · 400 × 300 mm",
-      x + 22, y + 36, "#deebfc");
-  }
-  for (const [cx, cy, angle, length, width] of (track.orientedZones || [])) {
+  for (const [cx, cy, length, width, angle, lineW] of (track.invertedZones || [])) {
     ctx.save();
     ctx.translate(cx, cy);
     ctx.rotate(angle);
     ctx.fillStyle = "#27384d";
     ctx.fillRect(-length / 2, -width / 2, length, width);
+    ctx.strokeStyle = "#ffffff";
+    ctx.lineWidth = lineW || track.lineWidth;
+    ctx.lineCap = "butt";
+    ctx.beginPath();
+    ctx.moveTo(-length / 2, 0);
+    ctx.lineTo(length / 2, 0);
+    ctx.stroke();
     ctx.restore();
+    drawLabel("ĐẢO MÀU", cx - 190, cy - 110, "#27384d");
   }
-  ctx.lineWidth = 4;
-  ctx.strokeStyle = "#27384d";
-  for (const path of (track.thinPaths || [])) {
-    ctx.beginPath();
-    ctx.moveTo(...path[0]);
-    for (const point of path.slice(1)) ctx.lineTo(...point);
-    ctx.stroke();
-  }
-  ctx.lineWidth = track.lineWidth;
-  ctx.lineCap = "round";
-  ctx.lineJoin = "round";
-  ctx.strokeStyle = "#f8fafd";
-  for (const path of (track.lightPaths || [])) {
-    ctx.beginPath();
-    ctx.moveTo(...path[0]);
-    for (const point of path.slice(1)) ctx.lineTo(...point);
-    ctx.stroke();
-  }
-  for (const [x, y, width, height] of (track.bumps || [])) {
-    ctx.fillStyle = "#d97706";
+  for (const [x, y, width, height] of (track.zones || [])) {
+    ctx.fillStyle = "#27384d";
     ctx.fillRect(x, y, width, height);
-    ctx.strokeStyle = "#78350f";
-    ctx.lineWidth = 2;
-    ctx.strokeRect(x, y, width, height);
+    drawLabel("Ô ĐÍCH · 400 × 300 mm", x + 22, y + 36, "#deebfc");
   }
-  if (track.bumps && track.bumps.length) {
-    const [bx, by] = track.bumps[0];
-    drawLabel("3 GỜ GIẢM TỐC", bx - 10, by - 14, "#92400e");
-  }
-  for (const [x, y, width, height] of (track.boxes || [])) {
+  for (const [x, y, width, height, angle = 0, label = "START / FINISH"] of (track.boxes || [])) {
+    ctx.save();
+    ctx.translate(x + width / 2, y + height / 2);
+    ctx.rotate(angle);
     ctx.fillStyle = "#ffffff";
-    ctx.fillRect(x, y, width, height);
+    ctx.fillRect(-width / 2, -height / 2, width, height);
     ctx.strokeStyle = "#27384d";
     ctx.lineWidth = 4;
-    ctx.strokeRect(x, y, width, height);
-    drawLabel("START / FINISH", x + 26, y + height / 2 + 10, "#27384d");
+    ctx.strokeRect(-width / 2, -height / 2, width, height);
+    ctx.textAlign = "center";
+    ctx.textBaseline = "middle";
+    const displayWidth = Math.max(1, elements.board.clientWidth || 720);
+    const fontSize = Math.max(17, 10 * elements.board.width / displayWidth);
+    ctx.font = `700 ${fontSize}px system-ui, sans-serif`;
+    ctx.fillStyle = "#27384d";
+    ctx.fillText(label, 0, 0);
+    ctx.restore();
+  }
+  for (const [x, y] of (track.stopMarkers || [])) {
+    ctx.save();
+    ctx.beginPath();
+    ctx.arc(x, y, 42, 0, 2 * Math.PI);
+    ctx.fillStyle = "#fff5f5";
+    ctx.fill();
+    ctx.lineWidth = 4;
+    ctx.strokeStyle = "#c82e2e";
+    ctx.stroke();
+    ctx.textAlign = "center";
+    ctx.textBaseline = "middle";
+    ctx.font = "700 28px system-ui, sans-serif";
+    ctx.fillStyle = "#c82e2e";
+    ctx.fillText("STOP", x, y + 1);
+    ctx.restore();
   }
   const [startX, startY] = track.start;
   const startAngle = track.startAngle || 0;
@@ -262,9 +242,11 @@ function render() {
 
   const state = elements["run-state"];
   const stateText = ended ? (success ? "Qua mốc" : "Xe đã dừng") :
+    frame.braking ? "Phanh điện" :
     playing ? "Đang chạy" : started ? "Tạm dừng" : "Sẵn sàng";
   if (state.textContent !== stateText) state.textContent = stateText;
-  state.dataset.state = ended ? (success ? "success" : "stopped") : playing ? "running" : "idle";
+  state.dataset.state = ended ? (success ? "success" : "stopped") :
+    frame.braking ? "stopped" : playing ? "running" : "idle";
   elements["arm-state"].textContent = started && frame.armed ? "ARMED" : "DISARMED";
   elements["arm-state"].dataset.armed = Boolean(started && frame.armed);
   elements.timeline.max = run.frames.length - 1;
@@ -283,13 +265,10 @@ function render() {
   elements.error.textContent = fixed.format(frame.error);
   elements.distance.textContent = `${integer.format(frame.distance)} mm`;
   elements.line.textContent = frame.line;
-  elements["bump-state"].textContent = frame.bump ? "Đang giảm tốc" : "–";
-  elements["gear-state"].textContent = frame.gear ? "Đang hãm cua" : "–";
-  elements.stop.textContent = ended ? frame.stop : "–";
-  elements["error-log"].textContent = ended && !success
-    ? `t=${frame.t}ms (${Math.round(frame.x)},${Math.round(frame.y)}) BITS=${frame.bits}`
-    : "–";
+  elements.stop.textContent = (ended || frame.stop) ? (frame.stop || "–") : "–";
   elements["checkpoint-key"].hidden = !run.track.checkpoints.length;
+  const stopKey = document.getElementById("stop-key");
+  if (stopKey) stopKey.hidden = !(run.track.stopMarkers || []).length;
 }
 
 function pause() {
@@ -335,7 +314,6 @@ async function loadTrack(track, autoplay = false) {
   if (!elements.settings.reportValidity()) return;
   const query = new URLSearchParams({
     track, kp: elements.kp.value, kd: elements.kd.value, speed: elements.speed.value,
-    pivot: elements.pivot.value, bump: elements.bump.value,
   });
   pause();
   busy = true;
@@ -383,8 +361,6 @@ async function initialize() {
     config = await readJson("/api/config");
     for (const input of settingsInputs) input.value = config[input.id];
     elements.speed.max = config.maxSpeed;
-    elements.pivot.max = config.maxSpeed;
-    elements.bump.max = config.maxSpeed;
     elements.step.textContent = `Bước +${config.stepMs} ms`;
     renderControls();
     await loadTrack(selected);
