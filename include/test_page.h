@@ -61,6 +61,7 @@ pre{white-space:pre-wrap;overflow-wrap:anywhere;font:12px/1.4 ui-monospace,monos
     <div><span>Trạng thái</span><b id="t-line">—</b></div>
     <div><span>Sai số e</span><b id="t-err">0.00</b></div>
     <div><span>PWM L / R</span><b id="t-pwm">0 / 0</b></div>
+    <div><span>Vận tốc L / R</span><b id="t-vel">0.00 / 0.00 m/s</b></div>
     <div><span>Gờ giảm tốc</span><b id="t-bump">Tắt</b></div>
     <div><span>Bánh răng</span><b id="t-gear">Bình thường</b></div>
     <div><span>Chế độ</span><b id="t-mode">—</b></div>
@@ -85,6 +86,10 @@ pre{white-space:pre-wrap;overflow-wrap:anywhere;font:12px/1.4 ui-monospace,monos
     <div class="tune-row">
       <div><div class="tune-label">KP <span>Độ nhạy PID</span></div>
       <div class="step-box"><button type="button" data-step="kp:-1">-</button><input id="kp" type="number" step="0.5" min="0" max="1000"><button type="button" data-step="kp:1">+</button><button type="button" data-set="KP:kp">Gửi</button></div></div>
+    </div>
+    <div class="tune-row">
+      <div><div class="tune-label">KI <span>Tích phân / khử sai số tĩnh</span></div>
+      <div class="step-box"><button type="button" data-step="ki:-0.05">-</button><input id="ki" type="number" step="0.01" min="0" max="1000"><button type="button" data-step="ki:0.05">+</button><button type="button" data-set="KI:ki">Gửi</button></div></div>
     </div>
     <div class="tune-row">
       <div><div class="tune-label">KD <span>Giảm rung / D</span></div>
@@ -121,7 +126,7 @@ pre{white-space:pre-wrap;overflow-wrap:anywhere;font:12px/1.4 ui-monospace,monos
 const $=q=>document.querySelector(q);
 const command=$('#command'),reply=$('#reply'),log=$('#log'),conn=$('#conn');
 const bitCells=[...$('#bits').children];
-const fields={kp:$('#kp'),kd:$('#kd'),spd:$('#spd'),pivot:$('#pivot'),bump:$('#bump')};
+const fields={kp:$('#kp'),ki:$('#ki'),kd:$('#kd'),spd:$('#spd'),pivot:$('#pivot'),bump:$('#bump')};
 
 async function send(value){
   if(!value)return'';
@@ -139,6 +144,7 @@ async function send(value){
 function parseGet(text){
   const m=k=>{const r=text.match(new RegExp('\\b'+k+'=([-\\d.]+)'));return r?r[1]:null;};
   if(m('KP'))fields.kp.value=m('KP');
+  if(m('KI'))fields.ki.value=m('KI');
   if(m('KD'))fields.kd.value=m('KD');
   if(m('SPD'))fields.spd.value=m('SPD');
   if(m('PIVOT'))fields.pivot.value=m('PIVOT');
@@ -173,7 +179,7 @@ for(const button of document.querySelectorAll('[data-set]')){
 }
 $('#load-get').onclick=loadParams;
 $('#apply-all').onclick=async()=>{
-  for(const[name,id] of [['KP','kp'],['KD','kd'],['SPD','spd'],['PIVOT','pivot'],['BUMP','bump']]){
+  for(const[name,id] of [['KP','kp'],['KI','ki'],['KD','kd'],['SPD','spd'],['PIVOT','pivot'],['BUMP','bump']]){
     const val=fields[id].value.trim();
     if(val)await send(name+'='+val);
   }
@@ -199,6 +205,8 @@ function updateTelemetry(text){
   const pwmEl=$('#t-pwm');
   pwmEl.textContent=pl+' / '+pr;
   pwmEl.className=(Number(pl)<0||Number(pr)<0)?'rev':'';
+  const vl=get('VL')||'0.00',vr=get('VR')||'0.00';
+  $('#t-vel').textContent=vl+' / '+vr+' m/s';
   const bumpOn=get('BUMP')==='1';
   const bumpEl=$('#t-bump');
   bumpEl.textContent=bumpOn?'Đang giảm tốc':'Tắt';

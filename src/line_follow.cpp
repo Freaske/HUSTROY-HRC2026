@@ -744,7 +744,7 @@ FollowOutput LineFollower::control(const LineObservation& rawLine, const TuningP
                 base_ = std::clamp(target, std::max(0.0f, base_ - 6000.0f * dt), base_ + 400.0f * dt);
                 output.base = base_;
                 const float bound = steeringLimit(wheelCeiling(settings), 0);
-                pid_.configure({settings.kp, PID_KI, settings.kd, PID_INTEGRAL_LIMIT, bound});
+                pid_.configure({settings.kp, settings.ki, settings.kd, PID_INTEGRAL_LIMIT, bound});
                 const auto pid = pid_.updateWithRate(0.0f, 0.0f, dt, 0.0f);
                 if (!pid.valid) { output.fault = "PID_INVALID"; return output; }
                 output.p = pid.p;
@@ -925,7 +925,7 @@ FollowOutput LineFollower::control(const LineObservation& rawLine, const TuningP
                 output.error = virtualError;
                 const float shapedError = shapeDigitalError(virtualError);
                 const float bound = steeringLimit(wheelCeiling(settings), 0);
-                pid_.configure({settings.kp, PID_KI, settings.kd, PID_INTEGRAL_LIMIT, bound});
+                pid_.configure({settings.kp, settings.ki, settings.kd, PID_INTEGRAL_LIMIT, bound});
                 const auto pid = pid_.updateWithRate(shapedError, derivative_, dt, 0.0f);
                 if (!pid.valid) { output.fault = "PID_INVALID"; return output; }
                 output.p = pid.p;
@@ -991,7 +991,7 @@ FollowOutput LineFollower::control(const LineObservation& rawLine, const TuningP
                 output.error = virtualError;
                 const float shapedError = shapeDigitalError(virtualError);
                 const float bound = steeringLimit(wheelCeiling(settings), 0);
-                pid_.configure({settings.kp, PID_KI, settings.kd, PID_INTEGRAL_LIMIT, bound});
+                pid_.configure({settings.kp, settings.ki, settings.kd, PID_INTEGRAL_LIMIT, bound});
                 const auto pid = pid_.updateWithRate(shapedError, derivative_, dt, 0.0f);
                 if (!pid.valid) { output.fault = "PID_INVALID"; return output; }
                 output.p = pid.p;
@@ -1290,7 +1290,7 @@ FollowOutput LineFollower::control(const LineObservation& rawLine, const TuningP
     output.base = base_;
     const float trim = (interrupted_ || base_ < 20.0f || (digital && magnitude >= 1.4f)) ? 0.0f :
                        std::clamp(static_cast<float>(settings.trim), -base_ * 0.25f, base_ * 0.25f);
-    const float ki = output.state == FollowState::Tracking ? PID_KI : 0.0f;
+    const float ki = output.state == FollowState::Tracking ? settings.ki : 0.0f;
     if (digital && output.state == FollowState::Tracking && magnitude < 0.25f) {
         pid_.decayIntegral(std::max(0.0f, 1.0f - dt / 0.12f));
     }

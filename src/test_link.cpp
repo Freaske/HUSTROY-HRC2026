@@ -5,6 +5,7 @@
 #include <cstring>
 #include "modes.h"
 #include "tuning.h"
+#include "wheel_speed.h"
 
 #ifdef HUSTROY_TEST_BLUETOOTH
 #include <BluetoothSerial.h>
@@ -12,10 +13,19 @@
 #include <WiFi.h>
 #include <esp_http_server.h>
 #include "test_page.h"
+
+// 0 = ESP32 tu phat Wi-Fi (SoftAP, IP 192.168.4.1)
+// 1 = ESP32 bat Wi-Fi co san (STA, xem IP tren Serial Monitor)
+#ifndef HUSTROY_WIFI_USE_STA
+#define HUSTROY_WIFI_USE_STA 0
+#endif
+
+constexpr char WIFI_STA_SSID[] = "Ten_WiFi_Cua_Ban";
+constexpr char WIFI_STA_PASS[] = "Mat_Khau_WiFi";
 #endif
 
 namespace {
-struct LogLine { char text[192]; };
+struct LogLine { char text[224]; };
 constexpr std::size_t COMMAND_SIZE = 64;
 constexpr unsigned long LOG_INTERVAL_MS = 67; // ~15 Hz, no catch-up bursts.
 QueueHandle_t latestLog;
@@ -31,7 +41,7 @@ void execute(const char* command, unsigned long now, LogLine& reply) {
 
     const char* message = "ERR unknown command; use HELP";
     if (std::strcmp(command, "HELP") == 0) {
-        message = "GET | KP=1.2 | KD=6 | SPD=120 | PIVOT=130 | BUMP=105 | SAVE | AUTO | MODE SENSOR_TEST | MODE LINE_FOLLOW | ARM | GO | STOP | DISARM";
+        message = "GET | KP=1.2 | KI=1.5 | KD=6 | SPD=120 | PIVOT=130 | BUMP=105 | SAVE | AUTO | MODE SENSOR_TEST | MODE LINE_FOLLOW | ARM | GO | STOP | DISARM";
     } else if (autoCommand) {
         if (status.running) message = "ERR STOP before AUTO";
         else {
@@ -68,13 +78,15 @@ void publishLog(unsigned long now) {
     lastLogAt = now;
     const auto& status = modesStatus();
     const auto& bits = status.sensors.active;
+    const auto vel = wheelSpeedGet();
     LogLine line{};
     std::snprintf(line.text, sizeof(line.text),
-                  "t=%lu MODE=%s RUN=%d ARM=%d LINE=%s BITS=%d%d%d%d%d e=%.2f PWM_L=%d PWM_R=%d BUMP=%d GEAR=%d STOP=%s",
+                  "t=%lu MODE=%s RUN=%d ARM=%d LINE=%s BITS=%d%d%d%d%d e=%.2f PWM_L=%d PWM_R=%d VL=%.2f VR=%.2f BUMP=%d GEAR=%d STOP=%s",
                   now, modeName(status.mode), status.running, status.armed, lineStateName(status.sensors.state),
                   bits[0], bits[1], bits[2], bits[3], bits[4], status.error,
-                  status.leftCommand, status.rightCommand, status.bumpActive ? 1 : 0,
-                  status.gearActive ? 1 : 0, status.running ? "-" : status.stopReason);
+                  status.leftCommand, status.rightCommand, vel.leftMs, vel.rightMs,
+                  status.bumpActive ? 1 : 0, status.gearActive ? 1 : 0,
+                  status.running ? "-" : status.stopReason);
     xQueueOverwrite(latestLog, &line);
 }
 
@@ -205,15 +217,29 @@ bool startRadio() {
     replies = xQueueCreate(1, sizeof(WebReply));
     if (!commands || !replies) return false;
 
+#if HUSTROY_WIFI_USE_STA
+    WiFi.mode(WIFI_STA);
+    WiFi.begin(WIFI_STA_SSID, WIFI_STA_PASS);
+    const unsigned long startAt = millis();
+    while (WiFi.status() != WL_CONNECTED && millis() - startAt < 10000) {
+        delay(200);
+    }
+    if (WiFi.status() != WL_CONNECTED) return false;
+#else
     constexpr char password[] = "12345678";
     if (!WiFi.softAP("HUSTROY-HRC2026", password, 1, false, 1)) return false;
+#endif
 
     httpd_config_t config = HTTPD_DEFAULT_CONFIG();
     config.recv_wait_timeout = config.send_wait_timeout = 1;
     config.lru_purge_enable = true;
     httpd_handle_t server = nullptr;
     if (httpd_start(&server, &config) != ESP_OK) {
+#if HUSTROY_WIFI_USE_STA
+        WiFi.disconnect(true);
+#else
         WiFi.softAPdisconnect(true);
+#endif
         return false;
     }
     const httpd_uri_t routes[] = {
@@ -224,15 +250,29 @@ bool startRadio() {
     for (const auto& route : routes) {
         if (httpd_register_uri_handler(server, &route) != ESP_OK) {
             httpd_stop(server);
+#if HUSTROY_WIFI_USE_STA
+            WiFi.disconnect(true);
+#else
             WiFi.softAPdisconnect(true);
+#endif
             return false;
         }
     }
-    Serial.printf("Test Wi-Fi: HUSTROY-HRC2026 password=%s http://%s/\n", password, WiFi.softAPIP().toString().c_str());
+#if HUSTROY_WIFI_USE_STA
+    Serial.printf("Test Wi-Fi STA: %s http://%s/\n", WIFI_STA_SSID, WiFi.localIP().toString().c_str());
+#else
+    Serial.printf("Test Wi-Fi AP: HUSTROY-HRC2026 password=%s http://%s/\n", password, WiFi.softAPIP().toString().c_str());
+#endif
     return true;
 }
 
-bool radioConnected() { return WiFi.softAPgetStationNum() > 0; }
+bool radioConnected() {
+#if HUSTROY_WIFI_USE_STA
+    return WiFi.status() == WL_CONNECTED;
+#else
+    return WiFi.softAPgetStationNum() > 0;
+#endif
+}
 
 void pollRadio() {
     WebCommand command;
@@ -249,12 +289,14 @@ void pollRadio() {
 }
 
 void testLinkInit() {
+    wheelSpeedInit();
     latestLog = xQueueCreate(1, sizeof(LogLine));
     ready = latestLog && startRadio();
     if (!ready) Serial.println("ERR test radio unavailable; use USB Serial");
 }
 
 void testLinkUpdate(unsigned long now) {
+    wheelSpeedUpdate(now);
     if (!ready) return;
     if (radioStartedRun && now - lastLogAt >= LOG_INTERVAL_MS && !radioConnected()) {
         modesDisarm("TEST_LINK_LOST");
