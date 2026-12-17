@@ -14,10 +14,7 @@ from urllib.parse import parse_qs, urlsplit
 
 DIRECTORY = Path(__file__).resolve().parent
 ROOT = DIRECTORY.parent
-TRACKS = (
-    "qual2026", "hust_full", "hrc2026", "hust90", "gear", "bumps", "hexagon", "invert",
-    "straight", "curve", "corner", "cross", "gap", "finish",
-)
+TRACKS = ("hrc2026", "straight", "curve", "corner", "cross", "gap", "finish")
 SIM_CONFIG = {
     "MOTOR_HARDWARE_ENABLED": "true",
     "MOTOR_PWMA_PIN": "18",
@@ -73,28 +70,23 @@ def invoke(executable, *arguments):
 
 
 def run_arguments(query, config):
-    values = parse_qs(query, max_num_fields=6)
-    required = {"track", "kp", "kd", "speed"}
-    optional = {"pivot", "bump"}
-    if not required <= values.keys() or not values.keys() <= (required | optional) or any(len(v) != 1 for v in values.values()):
+    values = parse_qs(query, max_num_fields=4)
+    if values.keys() != {"track", "kp", "kd", "speed"} or any(len(v) != 1 for v in values.values()):
         raise ValueError("Cần chọn bài chạy và nhập KP, KD, PWM nền.")
     track, kp, kd, speed = (values[key][0] for key in ("track", "kp", "kd", "speed"))
-    pivot = values.get("pivot", [str(config["pivot"])])[0]
-    bump = values.get("bump", [str(config["bump"])])[0]
     if track not in TRACKS:
         raise ValueError("Bài chạy không hợp lệ.")
     try:
-        kp, kd, speed, pivot, bump = float(kp), float(kd), int(speed), int(pivot), int(bump)
+        kp, kd, speed = float(kp), float(kd), int(speed)
     except ValueError:
-        raise ValueError("KP, KD phải là số và PWM phải là số nguyên.") from None
+        raise ValueError("KP, KD phải là số và PWM nền phải là số nguyên.") from None
     if not all(math.isfinite(gain) and 0 <= gain <= 1000 for gain in (kp, kd)):
         raise ValueError("KP và KD phải nằm trong khoảng 0–1000.")
     if any(0 < gain < float.fromhex("0x1p-126") for gain in (kp, kd)):
         raise ValueError("KP hoặc KD quá nhỏ cho firmware. Nhập 0 hoặc tăng giá trị.")
-    for label, pwm in (("PWM nền", speed), ("PIVOT", pivot), ("BUMP", bump)):
-        if not 1 <= pwm <= config["maxSpeed"]:
-            raise ValueError(f"{label} phải nằm trong khoảng 1–{config['maxSpeed']}.")
-    return track, kp, kd, speed, pivot, bump
+    if not 1 <= speed <= config["maxSpeed"]:
+        raise ValueError(f"PWM nền phải nằm trong khoảng 1–{config['maxSpeed']}.")
+    return track, kp, kd, speed
 
 
 def serve(executable, config, port):
@@ -174,7 +166,7 @@ def write_log(path, config, summaries):
     lines = [
         "# Log chạy giả lập Vòng loại HRC 2026",
         "",
-        f"- Tham số: `KP={config['kp']}`, `KD={config['kd']}`, `SPD={config['speed']}`, `PIVOT={config['pivot']}`, `BUMP={config['bump']}`",
+        f"- Tham số: `KP={config['kp']}`, `KD={config['kd']}`, `SPD={config['speed']}`",
         "",
         "| Bài test | Thời gian (s) | Quãng đường (mm) | Kết quả | Max |e| | Mất line (tick) | Pivot (tick) | Gear (tick) | Gờ giảm tốc (tick / PWM) |",
         "|---|---:|---:|---|---:|---:|---:|---:|---|",
@@ -213,7 +205,6 @@ def main():
                 for track in TRACKS:
                     run = json.loads(invoke(
                         executable, track, config["kp"], config["kd"], config["speed"],
-                        config["pivot"], config["bump"],
                     ))
                     summary = summarize_run(track, run)
                     summaries.append(summary)
