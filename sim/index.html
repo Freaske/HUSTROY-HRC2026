@@ -3,23 +3,24 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Sa bàn mô phỏng · HUSTROY HRC 2026</title>
+  <title>HUSTROY HRC 2026 · Test xe &amp; Sa bàn mô phỏng</title>
   <link rel="stylesheet" href="/style.css">
   <script src="/app.js" defer></script>
 </head>
 <body>
   <header class="topbar">
-    <div class="brand"><span class="brand-mark" aria-hidden="true">H</span> HUSTROY <span class="season">HRC 2026</span></div>
-    <span class="environment"><span></span> Mô phỏng cục bộ</span>
+    <div class="brand"><span class="brand-mark" aria-hidden="true">H</span> HUSTROY <span class="season">HRC 2026 · Test xe &amp; Sa bàn</span></div>
+    <span id="conn" class="pill" role="status">Đang tải</span>
   </header>
+
   <main>
     <div class="page-heading">
-      <h1>Sa bàn mô phỏng</h1>
-      <p>Chạy firmware bám line trên sa bàn 2D và xem phản hồi của xe.</p>
+      <h1>Sa bàn mô phỏng &amp; Bảng chỉnh PID</h1>
+      <p>Chạy thử firmware thật trên sa bàn 2D, chỉnh trực tiếp KP / KI / KD / SPD / PIVOT / BUMP và theo dõi telemetry chuẩn ESP32.</p>
     </div>
 
     <fieldset id="tracks" class="tracks" disabled>
-      <legend>Bài chạy</legend>
+      <legend>Bài chạy sa bàn</legend>
       <div class="track-buttons">
         <button type="button" data-track="hrc2026" aria-pressed="true">Sa bàn HRC 2026</button>
         <button type="button" data-track="straight" aria-pressed="false">Thẳng 1 m</button>
@@ -32,72 +33,179 @@
     </fieldset>
 
     <div id="alert" class="alert" role="alert" hidden></div>
-    <div class="workspace">
-      <section class="panel board-panel" aria-labelledby="track-title">
-        <div class="board-header">
-          <div>
-            <h2 id="track-title">Sa bàn HRC 2026</h2>
-            <p id="track-description">Sa bàn 4000 × 3000 mm: 2 cua R175, đảo màu 350 mm, 3 lục giác 400 mm, bánh răng R231 + mất line, vòng R218, 4 nhánh STOP, HUST 720 mm, 3 gờ giảm tốc và ô Finish 300 × 300 mm.</p>
-          </div>
-          <span id="run-state" class="run-state" role="status">Đang tải</span>
-        </div>
-        <div class="canvas-wrap">
-          <canvas id="board" width="1320" height="620" role="img" aria-label="Sa bàn và vị trí xe robot">Vị trí và trạng thái xe được cập nhật ở bảng dữ liệu.</canvas>
-        </div>
-        <div class="board-guide">
-          <span><i class="sample-line"></i> Line 18 mm</span>
-          <span><i class="sample-trace"></i> Quỹ đạo xe</span>
-          <span id="checkpoint-key"><i class="sample-marker"></i> Mốc kiểm tra</span>
-          <span id="stop-key"><i style="border-top-color:#c82e2e"></i> Nhánh cụt STOP</span>
-        </div>
-        <div class="playback">
-          <div class="playback-controls">
-            <button type="button" id="play" class="primary" disabled><span aria-hidden="true">▶</span> <span id="play-label">Chạy mô phỏng</span></button>
-            <button type="button" id="step" class="secondary" disabled>Bước +20 ms</button>
-            <button type="button" id="reset" class="secondary" disabled>Về START</button>
-          </div>
-          <div class="timeline">
-            <label for="timeline" class="sr-only">Vị trí phát lại</label>
-            <input id="timeline" type="range" min="0" max="0" value="0" disabled>
-            <span id="clock">0,00 s</span>
-          </div>
-        </div>
-      </section>
 
-      <aside class="sidebar" aria-label="Điều khiển và dữ liệu xe">
-        <section class="panel side-panel" aria-labelledby="tuning-title">
-          <h2 id="tuning-title">Thông số điều khiển</h2>
-          <form id="settings">
-            <div class="tuning-fields">
-              <label for="kp">KP <input id="kp" type="number" min="0" max="1000" step="any" required disabled></label>
-              <label for="kd">KD <input id="kd" type="number" min="0" max="1000" step="any" required disabled></label>
-              <label for="speed">PWM nền <input id="speed" type="number" min="1" step="1" required disabled></label>
+    <div class="workspace">
+      <div class="board-column">
+        <section class="panel board-panel" aria-labelledby="track-title">
+          <div class="board-header">
+            <div>
+              <h2 id="track-title">Sa bàn HRC 2026</h2>
+              <p id="track-description">Sa bàn 4000 × 3000 mm: 2 cua R175, đảo màu 350 mm, 3 lục giác 400 mm, bánh răng R231 + mất line, vòng R218, 4 nhánh STOP, HUST 720 mm, 3 gờ giảm tốc và ô Finish 300 × 300 mm.</p>
             </div>
-            <p id="settings-note" class="settings-note">Giới hạn lượt chạy 5,00 s.</p>
-          </form>
+            <span id="run-state" class="run-state" role="status">Đang tải</span>
+          </div>
+          <div class="canvas-wrap">
+            <canvas id="board" width="1320" height="620" role="img" aria-label="Sa bàn và vị trí xe robot">Vị trí và trạng thái xe được cập nhật ở bảng dữ liệu.</canvas>
+          </div>
+          <div class="board-guide">
+            <span><i class="sample-line"></i> Line 18 mm</span>
+            <span><i class="sample-trace"></i> Quỹ đạo xe</span>
+            <span id="checkpoint-key"><i class="sample-marker"></i> Mốc kiểm tra</span>
+            <span id="stop-key"><i style="border-top-color:#c82e2e"></i> Nhánh cụt STOP</span>
+          </div>
+          <div class="playback">
+            <div class="playback-controls">
+              <button type="button" id="play" class="primary" disabled><span aria-hidden="true">▶</span> <span id="play-label">Chạy mô phỏng</span></button>
+              <button type="button" id="step" class="secondary" disabled>Bước +5 ms</button>
+              <button type="button" id="reset" class="secondary" disabled>Về START</button>
+              <label class="rate-box" for="playback-rate">
+                <span>Tốc độ phát</span>
+                <select id="playback-rate">
+                  <option value="0.5">0.5×</option>
+                  <option value="1" selected>1×</option>
+                  <option value="2">2×</option>
+                  <option value="4">4×</option>
+                </select>
+              </label>
+            </div>
+            <div class="timeline">
+              <label for="timeline" class="sr-only">Vị trí phát lại</label>
+              <input id="timeline" type="range" min="0" max="0" value="0" disabled>
+              <span id="clock">0,00 s</span>
+            </div>
+          </div>
         </section>
 
-        <section class="panel side-panel telemetry" aria-labelledby="telemetry-title">
+        <section class="panel log-panel" aria-labelledby="log-title">
+          <div class="log-header">
+            <h2 id="log-title">Log trực tiếp (định dạng ESP32)</h2>
+            <span class="hint-inline">Đồng bộ theo khung hình đang phát</span>
+          </div>
+          <pre id="live-log">Đang chờ dữ liệu mô phỏng…</pre>
+        </section>
+      </div>
+
+      <aside class="sidebar" aria-label="Bảng điều khiển và dữ liệu xe">
+        <section class="panel side-panel" aria-labelledby="telemetry-title">
           <div class="telemetry-heading">
-            <h2 id="telemetry-title">Dữ liệu xe</h2>
+            <h2 id="telemetry-title">Cảm biến TCRT5000 (S1 → S5)</h2>
             <span id="arm-state" class="arm-state">DISARMED</span>
           </div>
-          <div class="sensor-header"><span>Cảm biến line</span><span>Trái → Phải</span></div>
-          <div id="sensor-bits" class="sensor-bits" role="img" aria-label="Năm cảm biến: 00000">
-            <span>0</span><span>0</span><span>0</span><span>0</span><span>0</span>
+          <div id="sensor-bits" class="bits" role="img" aria-label="Năm cảm biến: 00000">
+            <div class="bit"><small>S1</small><b>0</b></div>
+            <div class="bit"><small>S2</small><b>0</b></div>
+            <div class="bit"><small>S3</small><b>0</b></div>
+            <div class="bit"><small>S4</small><b>0</b></div>
+            <div class="bit"><small>S5</small><b>0</b></div>
           </div>
+
           <div class="motor-group">
             <div class="meter-header"><span>PWM trái</span><output id="left">0</output></div>
             <div class="meter" aria-hidden="true"><div id="left-meter"></div></div>
             <div class="meter-header"><span>PWM phải</span><output id="right">0</output></div>
             <div class="meter" aria-hidden="true"><div id="right-meter"></div></div>
           </div>
-          <dl class="stats">
-            <div><dt>Sai số PID</dt><dd id="error">0,00</dd></div>
-            <div><dt>Quãng đường</dt><dd id="distance">0 mm</dd></div>
-            <div><dt>Trạng thái line</dt><dd id="line">–</dd></div>
-            <div><dt>Mã dừng</dt><dd id="stop">–</dd></div>
-          </dl>
+
+          <div class="telem-grid">
+            <div><span>Trạng thái</span><b id="line">—</b></div>
+            <div><span>Sai số e</span><b id="error">0,00</b></div>
+            <div><span>PWM L / R</span><b id="t-pwm">0 / 0</b></div>
+            <div><span>Vận tốc L / R</span><b id="t-vel">0.00 / 0.00 m/s</b></div>
+            <div><span>Quãng đường</span><b id="distance">0 mm</b></div>
+            <div><span>Gờ giảm tốc</span><b id="t-bump">Tắt</b></div>
+            <div><span>Bánh răng</span><b id="t-gear">Bình thường</b></div>
+            <div><span>Chế độ</span><b id="t-mode">—</b></div>
+            <div class="span-2"><span>Mã dừng</span><b id="stop">—</b></div>
+          </div>
+        </section>
+
+        <section class="panel side-panel" aria-labelledby="control-title">
+          <h2 id="control-title">Điều khiển</h2>
+          <div class="cmd-buttons">
+            <button type="button" data-cmd="ARM">ARM</button>
+            <button type="button" class="pri" data-cmd="GO">GO</button>
+            <button type="button" class="stop" data-cmd="STOP">STOP</button>
+            <button type="button" data-cmd="DISARM">DISARM</button>
+            <button type="button" data-cmd="GET">Đọc mặc định</button>
+          </div>
+        </section>
+
+        <section class="panel side-panel" aria-labelledby="tuning-title">
+          <h2 id="tuning-title">Chỉnh nhanh thông số</h2>
+          <form id="settings">
+            <div class="tune-grid">
+              <div class="tune-row">
+                <div class="tune-label">KP <span>Độ nhạy PID</span></div>
+                <div class="step-box">
+                  <button type="button" data-step="kp:-1">-</button>
+                  <input id="kp" type="number" step="0.5" min="0" max="1000" required disabled>
+                  <button type="button" data-step="kp:1">+</button>
+                  <button type="button" data-apply="KP:kp">Áp dụng</button>
+                </div>
+              </div>
+              <div class="tune-row">
+                <div class="tune-label">KI <span>Tích phân / khử sai số tĩnh</span></div>
+                <div class="step-box">
+                  <button type="button" data-step="ki:-0.05">-</button>
+                  <input id="ki" type="number" step="0.01" min="0" max="1000" required disabled>
+                  <button type="button" data-step="ki:0.05">+</button>
+                  <button type="button" data-apply="KI:ki">Áp dụng</button>
+                </div>
+              </div>
+              <div class="tune-row">
+                <div class="tune-label">KD <span>Giảm rung / D</span></div>
+                <div class="step-box">
+                  <button type="button" data-step="kd:-0.2">-</button>
+                  <input id="kd" type="number" step="0.1" min="0" max="1000" required disabled>
+                  <button type="button" data-step="kd:0.2">+</button>
+                  <button type="button" data-apply="KD:kd">Áp dụng</button>
+                </div>
+              </div>
+              <div class="tune-row">
+                <div class="tune-label">SPD <span>Tốc độ nền</span></div>
+                <div class="step-box">
+                  <button type="button" data-step="speed:-5">-</button>
+                  <input id="speed" type="number" step="1" min="1" max="250" required disabled>
+                  <button type="button" data-step="speed:5">+</button>
+                  <button type="button" data-apply="SPD:speed">Áp dụng</button>
+                </div>
+              </div>
+              <div class="tune-row">
+                <div class="tune-label">PIVOT <span>Tốc độ cua 90° / bánh răng</span></div>
+                <div class="step-box">
+                  <button type="button" data-step="pivot:-5">-</button>
+                  <input id="pivot" type="number" step="1" min="1" max="250" required disabled>
+                  <button type="button" data-step="pivot:5">+</button>
+                  <button type="button" data-apply="PIVOT:pivot">Áp dụng</button>
+                </div>
+              </div>
+              <div class="tune-row">
+                <div class="tune-label">BUMP <span>Tốc độ leo gờ giảm tốc</span></div>
+                <div class="step-box">
+                  <button type="button" data-step="bump:-5">-</button>
+                  <input id="bump" type="number" step="1" min="1" max="250" required disabled>
+                  <button type="button" data-step="bump:5">+</button>
+                  <button type="button" data-apply="BUMP:bump">Áp dụng</button>
+                </div>
+              </div>
+            </div>
+            <div class="cmd-buttons" style="margin-top:.75rem">
+              <button type="button" class="pri" id="apply-all">Áp dụng tất cả &amp; Chạy</button>
+              <button type="button" id="load-get">Khôi phục mặc định</button>
+            </div>
+            <p id="settings-note" class="settings-note">Giới hạn lượt chạy 120,00 s.</p>
+          </form>
+        </section>
+
+        <section class="panel side-panel" aria-labelledby="cmd-title">
+          <h2 id="cmd-title">Lệnh trực tiếp</h2>
+          <form id="cmd-form">
+            <div class="raw-row">
+              <input id="command" maxlength="63" autocapitalize="characters" autocomplete="off" placeholder="GET, HELP, KP=30, KI=1.5, GO, STOP">
+              <button type="submit">Gửi</button>
+            </div>
+            <p id="reply" role="status"></p>
+          </form>
         </section>
       </aside>
     </div>

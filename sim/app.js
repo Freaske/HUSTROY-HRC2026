@@ -9,13 +9,25 @@ const tracks = {
 };
 
 const elements = Object.fromEntries([
-  "tracks", "track-title", "track-description", "board", "run-state", "arm-state", "play", "play-label",
-  "step", "reset", "timeline", "clock", "settings", "settings-note", "kp", "kd", "speed", "sensor-bits",
-  "left", "right", "left-meter", "right-meter", "error", "distance", "line", "stop", "checkpoint-key", "alert",
+  "tracks", "track-title", "track-description", "board", "run-state", "conn", "arm-state",
+  "play", "play-label", "step", "reset", "playback-rate", "timeline", "clock", "live-log",
+  "settings", "settings-note", "kp", "ki", "kd", "speed", "pivot", "bump",
+  "sensor-bits", "left", "right", "left-meter", "right-meter",
+  "error", "distance", "line", "t-pwm", "t-vel", "t-bump", "t-gear", "t-mode", "stop",
+  "cmd-form", "command", "reply", "apply-all", "load-get", "checkpoint-key", "alert",
 ].map(id => [id, document.getElementById(id)]));
-const settingsInputs = [elements.kp, elements.kd, elements.speed];
+
+const fields = {
+  kp: elements.kp,
+  ki: elements.ki,
+  kd: elements.kd,
+  speed: elements.speed,
+  pivot: elements.pivot,
+  bump: elements.bump,
+};
+const settingsInputs = Object.values(fields);
 const trackButtons = [...elements.tracks.querySelectorAll("button")];
-const lights = [...elements["sensor-bits"].children];
+const bitCells = [...elements["sensor-bits"].children];
 const ctx = elements.board.getContext("2d");
 const fixed = new Intl.NumberFormat("vi-VN", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 const integer = new Intl.NumberFormat("vi-VN", { maximumFractionDigits: 0 });
@@ -26,10 +38,11 @@ let selected = "hrc2026";
 let index = 0;
 let elapsed = 0;
 let started = false;
+let manualArmed = false;
 let playing = false;
 let busy = false;
 let tuningChanged = false;
-let lastTimestamp;
+let lastTimestamp = 0;
 let animation;
 
 function drawLabel(text, x, y, color = "#526782") {
@@ -211,6 +224,11 @@ function showError(message) {
   elements.alert.hidden = !message;
 }
 
+function formatGetString() {
+  if (!config) return "";
+  return `KP=${fields.kp.value} KI=${fields.ki.value} KD=${fields.kd.value} SPD=${fields.speed.value} MAX=${config.maxSpeed} PIVOT=${fields.pivot.value} BUMP=${fields.bump.value} TRIM=0 LIMIT=${config.runMs} PULSE=10000 FF=0,0,0,0/0,0,0,0`;
+}
+
 function renderControls() {
   elements.tracks.disabled = busy || !config;
   for (const input of settingsInputs) input.disabled = busy || !config;
@@ -225,8 +243,9 @@ function renderControls() {
   else if (started) playLabel = "Chạy lại";
   elements["play-label"].textContent = playLabel;
   if (config) {
-    elements["settings-note"].textContent = tuningChanged ? "Áp dụng thông số khi bấm chạy." :
-      `Giới hạn lượt chạy ${fixed.format(config.runMs / 1000)} s.`;
+    elements["settings-note"].textContent = tuningChanged
+      ? "Thông số đã thay đổi — bấm Áp dụng hoặc Chạy để mô phỏng lại."
+      : `Giới hạn lượt chạy ${fixed.format(config.runMs / 1000)} s.`;
   }
 }
 
@@ -241,31 +260,74 @@ function render() {
   drawRobot(frame, run.track, ended && !success);
 
   const state = elements["run-state"];
-  const stateText = ended ? (success ? "Qua mốc" : "Xe đã dừng") :
-    frame.braking ? "Phanh điện" :
-    playing ? "Đang chạy" : started ? "Tạm dừng" : "Sẵn sàng";
+  const stateText = ended ? (success ? "Qua mốc" : "Xe đã dừng")
+    : frame.braking ? "Phanh điện"
+    : playing ? "Đang chạy"
+    : started ? "Tạm dừng"
+    : "Sẵn sàng";
   if (state.textContent !== stateText) state.textContent = stateText;
-  state.dataset.state = ended ? (success ? "success" : "stopped") :
-    frame.braking ? "stopped" : playing ? "running" : "idle";
-  elements["arm-state"].textContent = started && frame.armed ? "ARMED" : "DISARMED";
-  elements["arm-state"].dataset.armed = Boolean(started && frame.armed);
+  state.dataset.state = ended ? (success ? "success" : "stopped")
+    : frame.braking ? "stopped"
+    : playing ? "running"
+    : "idle";
+
+  const isArmed = (started && frame.armed) || manualArmed;
+  elements["arm-state"].textContent = isArmed ? "ARMED" : "DISARMED";
+  elements["arm-state"].dataset.armed = Boolean(isArmed);
+
+  elements.conn.textContent = playing ? "Đang chạy" : isArmed ? "ARMED" : ended ? stateText : "Sẵn sàng";
+  elements.conn.className = "pill " + (playing ? "run" : (ended && !success) ? "err" : "ok");
+
   elements.timeline.max = run.frames.length - 1;
   elements.timeline.value = index;
   elements.clock.textContent = `${fixed.format(frame.t / 1000)} s`;
   elements.timeline.setAttribute("aria-valuetext", elements.clock.textContent);
   elements["sensor-bits"].setAttribute("aria-label", `Năm cảm biến: ${frame.bits}`);
-  for (const [i, light] of lights.entries()) {
-    light.textContent = frame.bits[i];
-    light.classList.toggle("active", frame.bits[i] === "1");
+
+  for (const [i, cell] of bitCells.entries()) {
+    const on = frame.bits[i] === "1";
+    cell.classList.toggle("on", on);
+    cell.querySelector("b").textContent = frame.bits[i];
   }
+
   for (const side of ["left", "right"]) {
-    elements[side].textContent = frame[side];
-    elements[`${side}-meter`].style.width = `${Math.abs(frame[side]) * 100 / config.maxSpeed}%`;
+    const val = frame[side];
+    elements[side].textContent = val;
+    elements[side].classList.toggle("rev", val < 0);
+    const meter = elements[`${side}-meter`];
+    meter.style.width = `${Math.min(100, Math.abs(val) * 100 / config.maxSpeed)}%`;
+    meter.classList.toggle("rev", val < 0);
   }
+
+  elements["t-pwm"].textContent = `${frame.left} / ${frame.right}`;
+  elements["t-pwm"].className = (frame.left < 0 || frame.right < 0) ? "rev" : "";
+  const vl = Number(frame.vl ?? 0).toFixed(2);
+  const vr = Number(frame.vr ?? 0).toFixed(2);
+  elements["t-vel"].textContent = `${vl} / ${vr} m/s`;
+
+  const bumpOn = Boolean(frame.bump);
+  elements["t-bump"].textContent = bumpOn ? "Đang giảm tốc" : "Tắt";
+  elements["t-bump"].className = bumpOn ? "bump" : "";
+
+  const gearOn = Boolean(frame.gear);
+  elements["t-gear"].textContent = gearOn ? "Đang hãm cua" : "Bình thường";
+  elements["t-gear"].className = gearOn ? "bump" : "";
+
+  const modeStr = frame.mode || "LINE_FOLLOW";
+  elements["t-mode"].textContent = modeStr;
+
   elements.error.textContent = fixed.format(frame.error);
   elements.distance.textContent = `${integer.format(frame.distance)} mm`;
   elements.line.textContent = frame.line;
-  elements.stop.textContent = (ended || frame.stop) ? (frame.stop || "–") : "–";
+  const stopCode = (ended || frame.stop) ? (frame.stop || "–") : "–";
+  elements.stop.textContent = stopCode;
+
+  elements["live-log"].textContent =
+    `t=${frame.t} MODE=${modeStr} RUN=${playing && frame.running ? 1 : 0} ARM=${isArmed ? 1 : 0} ` +
+    `LINE=${frame.line} BITS=${frame.bits} e=${frame.error.toFixed(2)} ` +
+    `PWM_L=${frame.left} PWM_R=${frame.right} VL=${vl} VR=${vr} ` +
+    `BUMP=${bumpOn ? 1 : 0} GEAR=${gearOn ? 1 : 0} STOP=${ended ? (frame.stop || "STOP") : "-"}`;
+
   elements["checkpoint-key"].hidden = !run.track.checkpoints.length;
   const stopKey = document.getElementById("stop-key");
   if (stopKey) stopKey.hidden = !(run.track.stopMarkers || []).length;
@@ -283,7 +345,8 @@ function seek(frameIndex) {
 }
 
 function tick(timestamp) {
-  elapsed += Math.max(0, timestamp - lastTimestamp);
+  const rate = Number(elements["playback-rate"].value) || 1;
+  elapsed += Math.max(0, timestamp - lastTimestamp) * rate;
   lastTimestamp = timestamp;
   while (index + 1 < run.frames.length && run.frames[index + 1].t <= elapsed) index++;
   if (index === run.frames.length - 1) pause();
@@ -297,6 +360,7 @@ function play() {
     elapsed = 0;
   }
   started = true;
+  manualArmed = true;
   playing = run.frames.length > 1;
   lastTimestamp = performance.now();
   render();
@@ -311,9 +375,15 @@ async function readJson(url) {
 }
 
 async function loadTrack(track, autoplay = false) {
-  if (!elements.settings.reportValidity()) return;
+  if (!elements.settings.reportValidity()) return false;
   const query = new URLSearchParams({
-    track, kp: elements.kp.value, kd: elements.kd.value, speed: elements.speed.value,
+    track,
+    kp: fields.kp.value,
+    ki: fields.ki.value,
+    kd: fields.kd.value,
+    speed: fields.speed.value,
+    pivot: fields.pivot.value,
+    bump: fields.bump.value,
   });
   pause();
   busy = true;
@@ -332,23 +402,147 @@ async function loadTrack(track, autoplay = false) {
   } catch (error) {
     showError(error.message);
     if (!run) elements["run-state"].textContent = "Không tải được";
-    return;
+    return false;
   } finally {
     busy = false;
     render();
   }
   if (autoplay) play();
+  return true;
+}
+
+async function applySettings(autoplay = false, label = "APPLY") {
+  if (playing) {
+    elements.reply.textContent = `${label} → ERR STOP before changing settings`;
+    return false;
+  }
+  const ok = await loadTrack(selected, autoplay);
+  if (ok) {
+    elements.reply.textContent = `${label} → OK (${formatGetString()})`;
+  }
+  return ok;
+}
+
+async function runCommand(raw) {
+  const cmd = raw.trim().toUpperCase();
+  if (!cmd) return;
+  if (cmd === "GET") {
+    elements.reply.textContent = `GET → ${formatGetString()}`;
+    return;
+  }
+  if (cmd === "HELP") {
+    elements.reply.textContent = "HELP → GET | KP=28 | KI=1.5 | KD=2.6 | SPD=170 | PIVOT=130 | BUMP=105 | ARM | GO | STOP | DISARM";
+    return;
+  }
+  if (cmd === "ARM") {
+    manualArmed = true;
+    render();
+    elements.reply.textContent = "ARM → OK ARMED";
+    return;
+  }
+  if (cmd === "GO") {
+    manualArmed = true;
+    if (tuningChanged) {
+      await loadTrack(selected, true);
+    } else {
+      play();
+    }
+    elements.reply.textContent = "GO → OK GO";
+    return;
+  }
+  if (cmd === "STOP") {
+    pause();
+    render();
+    elements.reply.textContent = "STOP → OK STOP";
+    return;
+  }
+  if (cmd === "DISARM") {
+    pause();
+    started = false;
+    manualArmed = false;
+    seek(0);
+    elements.reply.textContent = "DISARM → OK DISARM";
+    return;
+  }
+  if (cmd.includes("=")) {
+    if (playing) {
+      elements.reply.textContent = `${cmd} → ERR STOP before changing settings`;
+      return;
+    }
+    const [key, rawVal] = cmd.split("=", 2);
+    const map = { KP: "kp", KI: "ki", KD: "kd", SPD: "speed", PIVOT: "pivot", BUMP: "bump" };
+    const id = map[key];
+    if (!id) {
+      elements.reply.textContent = `${cmd} → ERR unknown command; use HELP`;
+      return;
+    }
+    const num = Number(rawVal);
+    const isGain = key === "KP" || key === "KI" || key === "KD";
+    if (!Number.isFinite(num) || (isGain ? (num < 0 || num > 1000) : (!Number.isInteger(num) || num < 1 || num > config.maxSpeed))) {
+      elements.reply.textContent = `${cmd} → ERR invalid ${isGain ? "gain" : "speed"}`;
+      return;
+    }
+    fields[id].value = num;
+    tuningChanged = true;
+    const ok = await loadTrack(selected, false);
+    if (ok) {
+      elements.reply.textContent = `${cmd} → ${isGain ? "OK gain" : "OK speed"}`;
+    }
+    return;
+  }
+  elements.reply.textContent = `${cmd} → ERR unknown command; use HELP`;
 }
 
 for (const button of trackButtons) button.addEventListener("click", () => loadTrack(button.dataset.track));
+
 elements.play.addEventListener("click", () => {
   if (playing) { pause(); render(); }
   else if (tuningChanged) loadTrack(selected, true);
   else play();
 });
 elements.step.addEventListener("click", () => { started = true; seek(index + 1); });
-elements.reset.addEventListener("click", () => { pause(); started = false; seek(0); });
+elements.reset.addEventListener("click", () => { pause(); started = false; manualArmed = false; seek(0); });
 elements.timeline.addEventListener("input", () => { pause(); started = true; seek(elements.timeline.valueAsNumber); });
+
+for (const button of document.querySelectorAll("[data-step]")) {
+  button.addEventListener("click", () => {
+    const [id, deltaStr] = button.dataset.step.split(":");
+    const input = fields[id];
+    const delta = parseFloat(deltaStr);
+    const cur = parseFloat(input.value || "0");
+    const min = parseFloat(input.min || "0");
+    const max = parseFloat(input.max || "1000");
+    const next = Math.min(max, Math.max(min, cur + delta));
+    input.value = Number.isInteger(delta) ? Math.round(next) : Math.round(next * 100) / 100;
+    tuningChanged = true;
+    renderControls();
+  });
+}
+
+for (const button of document.querySelectorAll("[data-apply]")) {
+  button.addEventListener("click", () => {
+    const [name, id] = button.dataset.apply.split(":");
+    applySettings(false, `${name}=${fields[id].value}`);
+  });
+}
+
+elements["apply-all"].addEventListener("click", () => applySettings(true, "ÁP DỤNG & CHẠY"));
+elements["load-get"].addEventListener("click", async () => {
+  if (!config) return;
+  for (const [id, input] of Object.entries(fields)) input.value = config[id];
+  tuningChanged = true;
+  await loadTrack(selected, false);
+  elements.reply.textContent = `GET → ${formatGetString()}`;
+});
+
+for (const button of document.querySelectorAll("[data-cmd]")) {
+  button.addEventListener("click", () => runCommand(button.dataset.cmd));
+}
+elements["cmd-form"].addEventListener("submit", event => {
+  event.preventDefault();
+  runCommand(elements.command.value);
+});
+
 elements.settings.addEventListener("input", () => { tuningChanged = true; renderControls(); });
 elements.settings.addEventListener("submit", event => {
   event.preventDefault();
@@ -359,14 +553,19 @@ new ResizeObserver(() => { if (run) render(); }).observe(elements.board);
 async function initialize() {
   try {
     config = await readJson("/api/config");
-    for (const input of settingsInputs) input.value = config[input.id];
-    elements.speed.max = config.maxSpeed;
+    for (const [id, input] of Object.entries(fields)) input.value = config[id];
+    fields.speed.max = config.maxSpeed;
+    fields.pivot.max = config.maxSpeed;
+    fields.bump.max = config.maxSpeed;
     elements.step.textContent = `Bước +${config.stepMs} ms`;
     renderControls();
     await loadTrack(selected);
+    elements.reply.textContent = `GET → ${formatGetString()}`;
   } catch (error) {
     showError(error.message);
     elements["run-state"].textContent = "Không tải được";
+    elements.conn.textContent = "Lỗi tải";
+    elements.conn.className = "pill err";
   }
 }
 

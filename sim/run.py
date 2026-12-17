@@ -70,23 +70,30 @@ def invoke(executable, *arguments):
 
 
 def run_arguments(query, config):
-    values = parse_qs(query, max_num_fields=4)
-    if values.keys() != {"track", "kp", "kd", "speed"} or any(len(v) != 1 for v in values.values()):
+    values = parse_qs(query, max_num_fields=7)
+    required = {"track", "kp", "kd", "speed"}
+    optional = {"ki", "pivot", "bump"}
+    if not required <= values.keys() or not values.keys() <= (required | optional) or any(len(v) != 1 for v in values.values()):
         raise ValueError("Cần chọn bài chạy và nhập KP, KD, PWM nền.")
     track, kp, kd, speed = (values[key][0] for key in ("track", "kp", "kd", "speed"))
+    ki = values.get("ki", [str(config["ki"])])[0]
+    pivot = values.get("pivot", [str(config["pivot"])])[0]
+    bump = values.get("bump", [str(config["bump"])])[0]
     if track not in TRACKS:
         raise ValueError("Bài chạy không hợp lệ.")
     try:
-        kp, kd, speed = float(kp), float(kd), int(speed)
+        kp, ki, kd = float(kp), float(ki), float(kd)
+        speed, pivot, bump = int(speed), int(pivot), int(bump)
     except ValueError:
-        raise ValueError("KP, KD phải là số và PWM nền phải là số nguyên.") from None
-    if not all(math.isfinite(gain) and 0 <= gain <= 1000 for gain in (kp, kd)):
-        raise ValueError("KP và KD phải nằm trong khoảng 0–1000.")
-    if any(0 < gain < float.fromhex("0x1p-126") for gain in (kp, kd)):
-        raise ValueError("KP hoặc KD quá nhỏ cho firmware. Nhập 0 hoặc tăng giá trị.")
-    if not 1 <= speed <= config["maxSpeed"]:
-        raise ValueError(f"PWM nền phải nằm trong khoảng 1–{config['maxSpeed']}.")
-    return track, kp, kd, speed
+        raise ValueError("KP, KI, KD phải là số và PWM phải là số nguyên.") from None
+    if not all(math.isfinite(gain) and 0 <= gain <= 1000 for gain in (kp, ki, kd)):
+        raise ValueError("KP, KI và KD phải nằm trong khoảng 0–1000.")
+    if any(0 < gain < float.fromhex("0x1p-126") for gain in (kp, ki, kd)):
+        raise ValueError("KP, KI hoặc KD quá nhỏ cho firmware. Nhập 0 hoặc tăng giá trị.")
+    for label, pwm in (("PWM nền", speed), ("PIVOT", pivot), ("BUMP", bump)):
+        if not 1 <= pwm <= config["maxSpeed"]:
+            raise ValueError(f"{label} phải nằm trong khoảng 1–{config['maxSpeed']}.")
+    return track, kp, ki, kd, speed, pivot, bump
 
 
 def serve(executable, config, port):
@@ -166,7 +173,7 @@ def write_log(path, config, summaries):
     lines = [
         "# Log chạy giả lập Vòng loại HRC 2026",
         "",
-        f"- Tham số: `KP={config['kp']}`, `KD={config['kd']}`, `SPD={config['speed']}`",
+        f"- Tham số: `KP={config['kp']}`, `KI={config['ki']}`, `KD={config['kd']}`, `SPD={config['speed']}`, `PIVOT={config['pivot']}`, `BUMP={config['bump']}`",
         "",
         "| Bài test | Thời gian (s) | Quãng đường (mm) | Kết quả | Max |e| | Mất line (tick) | Pivot (tick) | Gear (tick) | Gờ giảm tốc (tick / PWM) |",
         "|---|---:|---:|---|---:|---:|---:|---:|---|",
@@ -204,7 +211,8 @@ def main():
                 summaries = []
                 for track in TRACKS:
                     run = json.loads(invoke(
-                        executable, track, config["kp"], config["kd"], config["speed"],
+                        executable, track, config["kp"], config["ki"], config["kd"],
+                        config["speed"], config["pivot"], config["bump"],
                     ))
                     summary = summarize_run(track, run)
                     summaries.append(summary)

@@ -411,7 +411,8 @@ void writeTrack(const Track& track) {
     std::cout << "]}";
 }
 
-void writeFrame(const Pose& pose, unsigned long ms, double distance) {
+void writeFrame(const Pose& pose, unsigned long ms, double distance,
+                double velLeftMmS = 0.0, double velRightMmS = 0.0) {
     const auto& status = modesStatus();
     const int stby = pinLevels[MOTOR_STBY_PIN] == HIGH ? 1 : 0;
     const int ain1 = pinLevels[MOTOR_AIN1_PIN] == HIGH ? 1 : 0;
@@ -421,9 +422,13 @@ void writeFrame(const Pose& pose, unsigned long ms, double distance) {
     std::cout << "{\"t\":" << ms << ",\"x\":" << pose.center.x << ",\"y\":" << pose.center.y
               << ",\"angle\":" << pose.angle << ",\"distance\":" << distance << ",\"bits\":\"";
     for (bool active : status.sensors.active) std::cout << active;
-    std::cout << "\",\"line\":\"" << lineStateName(status.sensors.state) << "\",\"armed\":" << status.armed
+    std::cout << "\",\"mode\":\"" << modeName(status.mode)
+              << "\",\"line\":\"" << lineStateName(status.sensors.state) << "\",\"armed\":" << status.armed
               << ",\"running\":" << status.running << ",\"error\":" << status.error
               << ",\"left\":" << status.leftCommand << ",\"right\":" << status.rightCommand
+              << ",\"vl\":" << (velLeftMmS / 1000.0) << ",\"vr\":" << (velRightMmS / 1000.0)
+              << ",\"bump\":" << (status.bumpActive ? 1 : 0)
+              << ",\"gear\":" << (status.gearActive ? 1 : 0)
               << ",\"braking\":" << (motorIsBraking() ? 1 : 0)
               << ",\"stby\":" << stby << ",\"ain1\":" << ain1 << ",\"ain2\":" << ain2
               << ",\"bin1\":" << bin1 << ",\"bin2\":" << bin2
@@ -454,12 +459,14 @@ int gpio_set_level(gpio_num_t pin, unsigned int level) {
 }
 
 int main(int argc, char** argv) {
-    if (argc != 1 && argc != 5) return 2;
+    if (argc != 1 && argc != 5 && argc != 8) return 2;
     std::cout << std::fixed;
     std::cout.precision(6);
     if (argc == 1) {
-        std::cout << "{\"kp\":" << PID_KP << ",\"kd\":" << PID_KD << ",\"speed\":" << BASE_SPEED
-                  << ",\"maxSpeed\":" << MAX_SPEED << ",\"stepMs\":" << (LINE_PERIOD_US / 1000)
+        std::cout << "{\"kp\":" << PID_KP << ",\"ki\":" << PID_KI << ",\"kd\":" << PID_KD
+                  << ",\"speed\":" << BASE_SPEED << ",\"pivot\":" << LINE_PIVOT_PWM
+                  << ",\"bump\":" << LINE_BUMP_PWM << ",\"maxSpeed\":" << MAX_SPEED
+                  << ",\"stepMs\":" << (LINE_PERIOD_US / 1000)
                   << ",\"runMs\":" << LINE_FOLLOW_MAX_RUN_MS << "}\n";
         return 0;
     }
@@ -468,9 +475,18 @@ int main(int argc, char** argv) {
     Pose pose = track.start;
     setup();
     sendCommand("MODE LINE_FOLLOW");
-    sendCommand(std::string("KP=") + argv[2]);
-    sendCommand(std::string("KD=") + argv[3]);
-    sendCommand(std::string("SPD=") + argv[4]);
+    if (argc == 8) {
+        sendCommand(std::string("KP=") + argv[2]);
+        sendCommand(std::string("KI=") + argv[3]);
+        sendCommand(std::string("KD=") + argv[4]);
+        sendCommand(std::string("SPD=") + argv[5]);
+        sendCommand(std::string("PIVOT=") + argv[6]);
+        sendCommand(std::string("BUMP=") + argv[7]);
+    } else {
+        sendCommand(std::string("KP=") + argv[2]);
+        sendCommand(std::string("KD=") + argv[3]);
+        sendCommand(std::string("SPD=") + argv[4]);
+    }
     sendCommand("ARM");
     sampleSensors(pose, track);
     for (unsigned int i = 0; i < LINE_START_VALID_SAMPLES; ++i) {
@@ -504,7 +520,7 @@ int main(int argc, char** argv) {
             if (track.boxes.empty()) sendCommand("STOP");
         }
         std::cout << ',';
-        writeFrame(pose, clockMs - startedAt, distance);
+        writeFrame(pose, clockMs - startedAt, distance, velLeftMmS, velRightMmS);
     }
     // Step through TB6612FNG Short Brake window (~250 ms) with rapid dynamic braking deceleration.
     const double brakeDecelMmS2 = 8000.0;
@@ -522,7 +538,7 @@ int main(int argc, char** argv) {
         brakeElapsedMs += (LINE_PERIOD_US / 1000);
         loop();
         std::cout << ',';
-        writeFrame(pose, clockMs - startedAt, distance);
+        writeFrame(pose, clockMs - startedAt, distance, velLeftMmS, velRightMmS);
     }
     std::cout << "],\"checkpointReached\":" << reached << "}\n";
 }
