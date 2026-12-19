@@ -545,7 +545,7 @@ FollowOutput LineFollower::control(const LineObservation& rawLine, const TuningP
         }
         if (!invertedZoneActive_) {
             const bool recentTwoCluster = hasTwoCluster_ && (nowUs - lastTwoClusterAt_ <= 40000u);
-            if (line.blackCount == 4 && line.black[0] && line.black[4] && !recentTwoCluster) {
+            if (line.blackCount == 4 && line.black[0] && line.black[4] && !recentTwoCluster && (launchedFromBox_ || !branchCommitActive_)) {
                 invertedZoneActive_ = true;
                 invertedBlankUs_ = 0;
             }
@@ -584,6 +584,20 @@ FollowOutput LineFollower::control(const LineObservation& rawLine, const TuningP
             lastTwoClusterAt_ = nowUs;
         }
     }
+    // A widening center stripe (01110) followed by two clusters identifies
+    // a fork even when RUN started directly on the line, outside the box.
+    const bool enteringFork = !launchedFromBox_ && forkApproach_ && !line.black[2] &&
+                              line.clusterCount == 2 && line.black[1] && line.black[3];
+    if (enteringFork) {
+        pendingBranchDir_ = 0;
+        pendingCenterClearUs_ = 0;
+    }
+    const bool wideCenter = line.blackCount == 3 && line.black[1] && line.black[2] && line.black[3];
+    const bool skewedFork = line.sharpCorner && line.blackCount == 4 &&
+                            (!pendingBranchDir_ || nowUs - pendingBranchAt_ < LINE_BRANCH_FILTER_US);
+    const bool wideBorder = line.blackCount == SENSOR_COUNT && invertedBorderUs_ < LINE_FINISH_BORDER_HOLD_US;
+    forkApproach_ = digital && !interrupted_ && !invertedZoneActive_ &&
+                    (wideCenter || (forkApproach_ && (skewedFork || wideBorder)));
     if (line.blackCount < SENSOR_COUNT) invertedBorderUs_ = 0;
     if (rawLine.clusterCount != 2 || rawLine.reading == LineReading::Missing || rawLine.blackCount == SENSOR_COUNT) {
         branchCommitActive_ = false;
@@ -607,6 +621,27 @@ FollowOutput LineFollower::control(const LineObservation& rawLine, const TuningP
     const bool borderPattern = line.reading == LineReading::Ambiguous || line.sharpCorner || line.blackCount >= 3 ||
                                (inFinishApproach && !inStartExitBorder &&
                                 (speedBumpBars_ >= 1 || finishBorderUs_ > 0) && line.outer);
+    // Only a sustained, near-centered stripe permits straight travel without
+    // steering feedback. A corner, fork or recovery must earn it again.
+    // A slightly oblique transverse edge can light one side a tick early.
+    // Only full black can use this grace period, never a blank after a corner.
+    const bool black = line.blackCount == SENSOR_COUNT;
+    const bool blank = line.reading == LineReading::Missing;
+    const bool skewedEntry = black && pendingBranchDir_ && pendingBranchContiguous_ &&
+                             blackEntryGraceUs_ >= dtUs;
+    const bool stableApproach = narrowLineUs_ >= LINE_STABLE_APPROACH_US;
+    const bool narrow = digital && !interrupted_ && !invertedZoneActive_ &&
+                        line.reading == LineReading::Position && line.black[2] &&
+                        line.blackCount <= 2 && !line.outer;
+    narrowLineUs_ = narrow ? std::min(narrowLineUs_ + dtUs, LINE_STABLE_APPROACH_US) : 0;
+    if (line.sharpCorner && line.black[2]) {
+        blackEntryGraceUs_ = stableApproach ? 2 * LINE_PERIOD_US :
+                             (blackEntryGraceUs_ > dtUs ? blackEntryGraceUs_ - dtUs : 0);
+    } else {
+        blackEntryGraceUs_ = 0;
+    }
+    if ((straightProbe_ == StraightProbe::Black && !black) ||
+        (straightProbe_ == StraightProbe::Gap && !blank)) straightProbe_ = StraightProbe::None;
     if (holdThinBorder && borderPattern) {
         if (inFinishApproach && !inStartExitBorder && !inSpeedBumpBar_) {
             inSpeedBumpBar_ = true;
@@ -623,6 +658,46 @@ FollowOutput LineFollower::control(const LineObservation& rawLine, const TuningP
         pendingBranchDir_ = 0;
         pendingCenterClearUs_ = 0;
         return driveFinishStraight(output, false, inStartExitBorder && !inFinishApproach);
+    }
+
+    // Leave START, inverted zones, mapped corners and the white finish box
+    // to their own handlers. Never re-arm on a continuous blank or black patch.
+    if ((stableApproach || skewedEntry) && !interrupted_ && !inFinishApproach && !inStartExitBorder &&
+        !invertedZoneActive_ && !finishBoxProbing_ && (!pendingBranchDir_ || skewedEntry) &&
+        (!launchedFromBox_ || routeSegment_ > 1) && (black || blank)) {
+        pendingBranchDir_ = 0;
+        pendingCenterClearUs_ = 0;
+        straightProbe_ = black ? StraightProbe::Black : StraightProbe::Gap;
+        probeStartedAt_ = nowUs;
+        probeTravelMm_ = 0;
+        straightUs_ = 0;
+        derivativeReady_ = false;
+        pid_.reset();
+        if (blank) {
+            gapBridging_ = true;
+            gapStartedAt_ = nowUs;
+        }
+    }
+    if (straightProbe_ != StraightProbe::None) {
+        const unsigned elapsed = nowUs - probeStartedAt_;
+        if (elapsed) probeTravelMm_ += std::max(0.0f, routeSpeedMmS_) * dt;
+        const bool lateMarker = runTimeUs_ >= LINE_FINISH_MARKER_MIN_RUN_US &&
+                                effectiveTravel_ >= LINE_FINISH_MARKER_MIN_TRAVEL;
+        if (black && (probeTravelMm_ >= LINE_DARK_FINISH_MM ||
+                      (lateMarker && elapsed + dtUs >= LINE_FINISH_MARKER_US))) {
+            base_ = 0;
+            motorSigns_ = {};
+            output.fault = "FINISH_MARKER";
+            return output;
+        }
+        if (elapsed < LINE_STRAIGHT_BRIDGE_MAX_US &&
+            (black || probeTravelMm_ < LINE_STRAIGHT_BRIDGE_MM)) {
+            base_ = std::min(settings.speed, LINE_FINISH_BOX_PARK_PWM);
+            output.state = FollowState::Tracking;
+            output.base = base_;
+            return drive(output, 0, 0, nowUs, settings);
+        }
+        straightProbe_ = StraightProbe::None;
     }
 
     if (digital && !invertedZoneActive_) {
@@ -709,7 +784,7 @@ FollowOutput LineFollower::control(const LineObservation& rawLine, const TuningP
         }
 
         bool contiguousBranch = false;
-        int triggerDir = (!interrupted_ && !branchCommitActive_ && cornerLatchDirection_ == 0 &&
+        int triggerDir = (!interrupted_ && !enteringFork && !branchCommitActive_ && cornerLatchDirection_ == 0 &&
                           line.blackCount < SENSOR_COUNT)
                              ? classifyBranchTrigger(line, contiguousBranch)
                              : 0;
@@ -722,6 +797,7 @@ FollowOutput LineFollower::control(const LineObservation& rawLine, const TuningP
                 pendingBranchDir_ = triggerDir;
                 pendingBranchAt_ = nowUs;
                 pendingBranchContiguous_ = contiguousBranch;
+                brakeOnProbe_ = contiguousBranch && base_ > settings.speed && settings.speed >= 135;
             } else if (!contiguousBranch) {
                 pendingBranchContiguous_ = false;
             }
@@ -740,8 +816,15 @@ FollowOutput LineFollower::control(const LineObservation& rawLine, const TuningP
                 straightUs_ = 0;
                 output.state = FollowState::Tracking;
                 output.error = 0.0f;
-                const float target = std::min(settings.speed * 0.72f, 115.0f);
-                base_ = std::clamp(target, std::max(0.0f, base_ - 6000.0f * dt), base_ + 400.0f * dt);
+                // Low nonzero duty keeps the TB6612 braking during PWM off-time.
+                // Bypass the motor startup floor briefly after a boosted straight.
+                if (brakeOnProbe_ && branchElapsed < LINE_CORNER_BRAKE_US) {
+                    output.left = output.right = LINE_LEFT_INNER_PWM;
+                    output.base = base_ = LINE_LEFT_INNER_PWM;
+                    return finishStep(output, true);
+                }
+                const float target = std::min(settings.speed * 0.72f, static_cast<float>(LINE_CORNER_PROBE_PWM));
+                base_ = brakeOnProbe_ ? target : std::min(target, base_ + 400.0f * dt);
                 output.base = base_;
                 const float bound = steeringLimit(wheelCeiling(settings), 0);
                 pid_.configure({settings.kp, settings.ki, settings.kd, PID_INTEGRAL_LIMIT, bound});
@@ -778,7 +861,9 @@ FollowOutput LineFollower::control(const LineObservation& rawLine, const TuningP
             }
         }
 
-        if (launchedFromBox_ && !interrupted_ && line.reading == LineReading::Ambiguous &&
+        // An off-center Y can start with 01011 or 11010, also valid STOP patterns.
+        const bool boxSplit = launchedFromBox_ && line.reading == LineReading::Ambiguous;
+        if (!interrupted_ && (boxSplit || enteringFork || branchCommitActive_) &&
             line.clusterCount == 2 && line.blackCount < SENSOR_COUNT) {
             if (!branchCommitActive_) {
                 branchCommitActive_ = true;
@@ -812,7 +897,7 @@ FollowOutput LineFollower::control(const LineObservation& rawLine, const TuningP
         const bool inInvertedBorder = digital && !interrupted_ && !allowAllBlack &&
                                       line.reading == LineReading::Ambiguous &&
                                       line.blackCount == SENSOR_COUNT &&
-                                      (invertedZoneActive_ || (launchedFromBox_ && runTimeUs_ < LINE_FINISH_MARKER_MIN_RUN_US)) &&
+                                      (forkApproach_ || invertedZoneActive_ || (launchedFromBox_ && runTimeUs_ < LINE_FINISH_MARKER_MIN_RUN_US)) &&
                                       invertedBorderUs_ < LINE_FINISH_BORDER_HOLD_US;
         if (inInvertedBorder) {
             invertedBorderUs_ += dtUs;
@@ -1057,38 +1142,42 @@ FollowOutput LineFollower::control(const LineObservation& rawLine, const TuningP
                                        interruptedAt_ - digitalEdgeAt_ <= 250000u;
         const unsigned primarySearchUs = recentDigitalEdge ? LINE_DO_EDGE_SEARCH_US : LINE_PRIMARY_SEARCH_US;
         const int direction = unavailableUs < primarySearchUs ? direction_ : -direction_;
-        int effort = std::min(settings.speed, LINE_SEARCH_PWM_LIMIT);
+        const int searchLimit = recentDigitalEdge && lastSharpCorner_
+                                    ? std::min(settings.pivotSpeed, LINE_SEARCH_PWM_LIMIT)
+                                    : LINE_SEARCH_PWM_LIMIT;
+        int effort = std::min(settings.speed, searchLimit);
         if (direction < 0) {
             if (settings.start[2] > 0) {
-                effort = std::min(LINE_SEARCH_PWM_LIMIT,
+                effort = std::min(searchLimit,
                                   std::max(effort, settings.start[2] + (recentDigitalEdge ? 85 : 65)));
             } else if (recentDigitalEdge) {
-                effort = std::min(LINE_SEARCH_PWM_LIMIT, std::max(effort, settings.speed + 30));
+                effort = std::min(searchLimit, std::max(effort, settings.speed + 30));
             }
             output.correction = static_cast<float>(direction * effort);
             // Search to the left by advancing the outside wheel.
             motorSigns_[0] = 0;
-            output.right = std::min(wheelDuty(effort, 1, nowUs, settings), LINE_SEARCH_PWM_LIMIT);
+            output.right = std::min(wheelDuty(effort, 1, nowUs, settings), searchLimit);
             if (output.right > LINE_LEFT_INNER_PWM) output.left = LINE_LEFT_INNER_PWM;
             else output.right = 0;
             return finishStep(output, false);
         }
         // A rightward search can pivot with the right wheel in reverse.
         int leftEffort = effort;
-        int revEffort = std::min(effort, LINE_REVERSE_PWM_LIMIT);
+        const int reverseLimit = std::min(searchLimit, LINE_REVERSE_PWM_LIMIT);
+        int revEffort = std::min(effort, reverseLimit);
         if (settings.start[0] > 0) {
-            leftEffort = std::min(LINE_SEARCH_PWM_LIMIT,
+            leftEffort = std::min(searchLimit,
                                   std::max(std::min(effort, 125),
                                            settings.start[0] + (recentDigitalEdge ? 40 : 25)));
-            revEffort = std::min(LINE_REVERSE_PWM_LIMIT,
+            revEffort = std::min(reverseLimit,
                                  settings.start[3] + (recentDigitalEdge ? 30 : 20));
         } else if (recentDigitalEdge) {
-            leftEffort = std::min(LINE_SEARCH_PWM_LIMIT, std::max(effort, settings.speed + 25));
-            revEffort = std::min(leftEffort, LINE_REVERSE_PWM_LIMIT);
+            leftEffort = std::min(searchLimit, std::max(effort, settings.speed + 25));
+            revEffort = std::min(leftEffort, reverseLimit);
         }
         output.correction = static_cast<float>(direction * leftEffort);
-        output.left = std::clamp(wheelDuty(leftEffort, 0, nowUs, settings), 0, LINE_SEARCH_PWM_LIMIT);
-        output.right = std::clamp(wheelDuty(-revEffort, 1, nowUs, settings), -LINE_REVERSE_PWM_LIMIT, 0);
+        output.left = std::clamp(wheelDuty(leftEffort, 0, nowUs, settings), 0, searchLimit);
+        output.right = std::clamp(wheelDuty(-revEffort, 1, nowUs, settings), -reverseLimit, 0);
         if (output.left == 0 || output.right == 0) output.left = output.right = 0;
         return finishStep(output, false);
     }
@@ -1235,7 +1324,7 @@ FollowOutput LineFollower::control(const LineObservation& rawLine, const TuningP
     const float risk = std::max({unit((magnitude + lookahead) / 1.9f), unit(std::abs(derivative_) / 22.0f) * 0.75f,
                                  unit((0.68f - line.confidence) / 0.50f), line.outer ? 0.65f : 0.0f,
                                  digital ? curveLevel_ * 0.55f : 0.0f});
-    if (digital && output.state == FollowState::Tracking && magnitude <= 0.15f &&
+    if (digital && output.state == FollowState::Tracking && magnitude <= 0.15f && line.blackCount <= 2 &&
         !line.outer && !line.sharpCorner && curveLevel_ < 0.20f) {
         straightUs_ = std::min(straightUs_ + dtUs, 5000000u);
     } else {
@@ -1244,14 +1333,15 @@ FollowOutput LineFollower::control(const LineObservation& rawLine, const TuningP
     const bool fastDrift = digital && base_ > 80.0f && magnitude >= 1.35f &&
                            sign(derivative_) == sign(output.error) && std::abs(derivative_) >= 9.0f;
     float target = settings.speed * (1.0f - (digital ? 0.60f : 0.62f) * risk);
-    if (digital && straightUs_ >= LINE_STRAIGHT_BOOST_DELAY_US && magnitude <= 0.15f && risk < 0.25f &&
-        (settings.speed < 135 || runTimeUs_ >= 900000u)) {
-        const float boostCap = static_cast<float>(std::min(MAX_SPEED - 10, settings.speed + LINE_STRAIGHT_BOOST_PWM));
+    if (digital && straightUs_ >= LINE_STRAIGHT_BOOST_DELAY_US && magnitude <= 0.15f && risk < 0.25f) {
+        const int boost = std::min(LINE_STRAIGHT_BOOST_PWM, std::max(20, settings.speed - 100));
+        const float boostCap = static_cast<float>(std::min(MAX_SPEED - 10, settings.speed + boost));
         const float boostElapsedS = (straightUs_ - LINE_STRAIGHT_BOOST_DELAY_US) * 0.000001f;
         const float straightTarget = std::min(boostCap, static_cast<float>(settings.speed) + LINE_STRAIGHT_BOOST_RATE * boostElapsedS);
         target = std::max(target, straightTarget * (1.0f - 0.5f * risk));
     }
     if (digital) {
+        if (forkApproach_) target = std::min(target, static_cast<float>(LINE_CORNER_PROBE_PWM));
         if (line.sharpCorner) target = std::min(target, std::min(settings.speed * 0.24f, 26.0f));
         else if (line.outer || magnitude >= 1.4f) target = std::min(target, std::min(settings.speed * 0.38f, 36.0f));
         else if (fastDrift) target = std::min(target, std::min(settings.speed * 0.52f, 56.0f));
@@ -1278,7 +1368,8 @@ FollowOutput LineFollower::control(const LineObservation& rawLine, const TuningP
         return finishPosition(drive(output, steer, 0, nowUs, settings));
     }
     if (interrupted_) target = 0; // Proportional steering on the first candidate, forward only after confirmation.
-    if (digital && (line.outer || line.sharpCorner || magnitude >= 1.4f) && target < base_) {
+    const bool leavingBoost = base_ > settings.speed && straightUs_ == 0;
+    if (digital && (leavingBoost || forkApproach_ || line.outer || line.sharpCorner || magnitude >= 1.4f) && target < base_) {
         base_ = target;
     } else {
         const float maxDrop = fastDrift ? 18000.0f * dt :

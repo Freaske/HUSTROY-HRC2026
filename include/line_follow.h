@@ -125,8 +125,10 @@ private:
     unsigned pendingBranchAt_ = 0;
     unsigned pendingCenterClearUs_ = 0;
     bool pendingBranchContiguous_ = false;
+    bool brakeOnProbe_ = false;
     int ignoredBranchDir_ = 0;
     unsigned ignoredBranchAt_ = 0;
+    bool forkApproach_ = false;
     bool branchCommitActive_ = false;
     int branchCommitSide_ = 0;
     unsigned branchCommitStartedAt_ = 0;
@@ -144,6 +146,12 @@ private:
     unsigned straightUs_ = 0;
     unsigned runTimeUs_ = 0;
     float effectiveTravel_ = 0.0f;
+    unsigned narrowLineUs_ = 0;
+    unsigned blackEntryGraceUs_ = 0;
+    enum class StraightProbe { None, Gap, Black };
+    StraightProbe straightProbe_ = StraightProbe::None;
+    float probeTravelMm_ = 0;
+    unsigned probeStartedAt_ = 0;
     unsigned noEdgeUs_ = 0;
     bool finishBoxProbing_ = false;
     unsigned finishBoxStartedAt_ = 0;
