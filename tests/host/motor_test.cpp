@@ -168,6 +168,30 @@ int main(int argc, char** argv) {
     motorStop();
     assert(!motorIsBraking() && levels.empty() && attachCalls == 0 && writeCalls == 0);
 
+    if (scenario == "four-eye") {
+        assert(LIVE_SENSOR_COUNT == 4);
+        sensorsInit();
+        assert(sensorsIsReady() && !modes.count(SENSOR_PINS[4]));
+        for (unsigned mask = 0; mask < 16; ++mask) {
+            for (unsigned i = 0; i < 4; ++i) rawInputs[SENSOR_PINS[i]] = (mask >> i) & 1;
+            for (int broken : {LOW, HIGH, -1}) {
+                rawInputs[SENSOR_PINS[4]] = broken;
+                auto frame = sensorsRead(0);
+                assert(frame.rawAvailable && !frame.active[4]);
+                assert(frame.allActive == (mask == 15));
+                assert(frame.activeCount == __builtin_popcount(mask));
+                frame.active[4] = true; // Even stale filtered frames must ignore S5.
+                auto line = observeLine(frame, SENSOR_INPUT_MODE, LINE_BENCH_CALIBRATION);
+                assert(!line.black[4] && line.blackCount == frame.activeCount);
+                if (mask == 8) assert(line.outer && line.position > 1.0f);
+                if (mask == 4) assert(line.position == 0.0f);
+                if (mask == 0) assert(line.reading == LineReading::Missing);
+                if (mask == 15) assert(line.reading == LineReading::Ambiguous);
+            }
+        }
+        std::cout << "PASS: S1-S4 patterns with S5 low, high or disconnected\n";
+        return 0;
+    }
     if (scenario == "logic") {
         runPureLogicChecks();
         tuningInit();

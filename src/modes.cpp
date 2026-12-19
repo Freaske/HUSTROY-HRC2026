@@ -385,7 +385,7 @@ void printSensorSample(const SensorFrame& frame) {
                   frame.raw[0], frame.raw[1], frame.raw[2], frame.raw[3], frame.raw[4],
                   bits[0], bits[1], bits[2], bits[3], bits[4], frame.rawAvailable,
                   following ? observation.reading == LineReading::Position : frame.valid,
-                  following ? observation.blackCount == SENSOR_COUNT : frame.allActive);
+                  following ? observation.blackCount == LIVE_SENSOR_COUNT : frame.allActive);
 }
 
 void printSensorDiagnostic(const SensorFrame& frame) {
@@ -849,11 +849,16 @@ bool modesRun(unsigned long now) {
     const bool rightLineMode = status.mode == RobotMode::RIGHT_LINE;
     // Ignore isolated spikes, but never authorize a launch from invalid data
     // or a current intersection solely on the strength of older samples.
-    const bool votedWhite = preflightSamples >= 3 && status.sensors.activeCount <= 2 &&
+    unsigned multiTickEyes = 0;
+    bool steadyBlackEye = false;
+    for (unsigned v : preflight) {
+        const unsigned hits = __builtin_popcount(v & 7u);
+        if (hits == 3) steadyBlackEye = true;
+        if (hits >= 2) ++multiTickEyes;
+    }
+    const bool votedWhite = preflightSamples >= 3 && status.sensors.activeCount <= 3 &&
                             observation.reading != LineReading::Invalid &&
-                            std::all_of(preflight.begin(), preflight.end(), [](unsigned v) {
-                                return __builtin_popcount(v) <= 1;
-                            });
+                            !steadyBlackEye && multiTickEyes <= 1;
     const bool allowWhiteStart = !rightLineMode && status.mode == RobotMode::LINE_FOLLOW &&
                                  SENSOR_INPUT_MODE == SensorInputMode::DIGITAL_DO &&
                                  (observation.reading == LineReading::Missing || votedWhite);

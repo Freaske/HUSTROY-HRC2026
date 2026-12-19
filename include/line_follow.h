@@ -6,9 +6,9 @@
 
 // M2 competition line-following constants (defined here rather than config.h).
 constexpr unsigned LINE_BRANCH_FILTER_US = 45000;
-constexpr unsigned LINE_BRANCH_PROBE_MAX_US = 150000;
+constexpr unsigned LINE_BRANCH_PROBE_MAX_US = 180000;
 constexpr unsigned LINE_BRANCH_IGNORE_US = 160000;
-constexpr unsigned LINE_BRANCH_CORNER_WINDOW_US = 120000;
+constexpr unsigned LINE_BRANCH_CORNER_WINDOW_US = 260000;
 constexpr bool LINE_HEX_PREFER_RIGHT = true;
 constexpr unsigned LINE_HEX_COMMIT_MAX_US = 250000;
 constexpr unsigned LINE_INVERTED_BLANK_EXIT_US = 30000;
@@ -22,8 +22,8 @@ constexpr unsigned LINE_BUMP_BAR_PAIR_WINDOW_US = 1500000;
 constexpr unsigned LINE_BUMP_FINISH_HOLD_US = 3500000;
 constexpr float LINE_FINISH_BOX_TARGET_MM = 200.0f;
 constexpr unsigned LINE_ALL_BLACK_T_WINDOW_US = 65000;
-constexpr unsigned LINE_HEX_MODE_HOLD_US = 8000000;
-constexpr float LINE_HEX_STRAIGHT_EXIT_MM = 320.0f;
+constexpr unsigned LINE_HEX_MODE_HOLD_US = 10000000;
+constexpr float LINE_HEX_STRAIGHT_EXIT_MM = 450.0f;
 constexpr unsigned LINE_HEX_ENABLE_MIN_RUN_US = 250000;
 
 struct LineCalibration {
@@ -127,6 +127,8 @@ private:
     unsigned digitalEdgeAt_ = 0;
     int digitalEdgeDirection_ = 0;
     int cornerLatchDirection_ = 0;
+    unsigned rightPairUs_ = 0;
+    unsigned rightPairAt_ = 0;
     unsigned cornerLatchAt_ = 0;
     int pendingBranchDir_ = 0;
     unsigned pendingBranchAt_ = 0;
@@ -140,6 +142,9 @@ private:
     int branchCommitSide_ = 0;
     unsigned branchCommitStartedAt_ = 0;
     bool invertedZoneActive_ = false;
+    bool invertedZoneDone_ = false;
+    unsigned invertedActiveUs_ = 0;
+    unsigned invertedExitedAt_ = 0;
     bool hasTwoCluster_ = false;
     unsigned lastTwoClusterAt_ = 0;
     unsigned invertedBlankUs_ = 0;
@@ -204,6 +209,20 @@ private:
     unsigned hexModeAt_ = 0;
     unsigned hexYCount_ = 0;
     unsigned lastHexYAt_ = 0;
+    unsigned hexLeftCornerCount_ = 0;
+    unsigned lastHexLeftCornerAt_ = 0;
+    bool hexLeftCornerLatched_ = false;
+    float hexSinceY2Mm_ = 0.0f;
+    float hexApexMm_ = 0.0f;
+    unsigned hexLeftHoldUs_ = 0;
+    unsigned hexExitPhase_ = 0;
+    unsigned hexExitStartUs_ = 0;
+    bool hexExitSawLeft_ = false;
+    bool hexExitSawBlankOrEdge_ = false;
+    bool hexExitReversing_ = false;
+    float hexSinceLastYMm_ = 0.0f;
+    unsigned hexExitEdgeConfirmUs_ = 0;
+    unsigned hexYTurnElapsedUs_ = 0;
     float hexStraightMm_ = 0.0f;
     bool hexExitTaken_ = false;
     int direction_ = 0;

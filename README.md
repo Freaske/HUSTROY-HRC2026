@@ -1,10 +1,12 @@
 # HUSTROY-HRC2026
 
-Firmware c21 dùng TB6612FNG và 5 mắt TCRT5000 đọc DO. PlatformIO mặc định build cho **NodeMCU ESP-32S V1.1** (`nodemcu-32s`). Xem [bảng cắm chân theo nhãn trên bo](docs/bang-cam-chan.md). Nếu dùng Goouuu ESP32-S3, chọn riêng `esp32-s3`.
+**Bản tạm c21-4eye dùng S1–S4.** Ngắt nguồn trước khi tháo S5 (P33). Giữ nguyên vị trí bốn mắt, S3 vẫn ở giữa. Khi thay S5, đặt `SENSOR5_DISABLED_4EYE_HOTFIX` thành `false` trong [config.h](include/config.h) rồi build và nạp lại.
+
+Firmware dùng TB6612FNG và TCRT5000 đọc DO. PlatformIO mặc định build cho **NodeMCU ESP-32S V1.1** (`nodemcu-32s`). Xem [bảng cắm chân theo nhãn trên bo](docs/bang-cam-chan.md). Nếu dùng Goouuu ESP32-S3, chọn riêng `esp32-s3`.
 
 Xe tự khởi hành sau 1,5 giây. Ngắt nguồn motor VM trước khi nạp. Thông số mặc định là SPD 185, KP 26, KI 1,5, KD 3 và PIVOT 130.
 
-Xem [kết quả mô phỏng c21](docs/c21-sim.vi.md) với ba lục giác đều nối nhau.
+Xem [kết quả mô phỏng c21 khi còn đủ 5 mắt](docs/c21-sim.vi.md) với ba lục giác đều nối nhau.
 
 Đọc [profile, bằng chứng và quy trình kiểm thử LINE_FOLLOW V5](docs/line-follow-v5.vi.md).
 

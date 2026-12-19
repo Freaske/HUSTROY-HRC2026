@@ -12,7 +12,7 @@
 #include "sensors.h"
 
 
-constexpr char FIRMWARE_ID[] = "line-follow-v5-hrc2026-c21";
+
 constexpr uint8_t STATUS_LED_PIN = 2;
 // GPIO2: ON 100ms, OFF 100ms, ON 100ms, OFF 700ms. No delay().
 constexpr unsigned long STATUS_LED_PULSE_MS = 100;
@@ -41,11 +41,11 @@ constexpr int MOTOR_BIN1_PIN = BOARD_S3 ? 12 : 21;
 constexpr int MOTOR_BIN2_PIN = BOARD_S3 ? 13 : 4;
 constexpr int MOTOR_STBY_PIN = BOARD_S3 ? 18 : 23;
 
-// Left wheel uses TB6612 channel B (PWMB/BIN1/BIN2).
-// Right wheel uses channel A (PWMA/AIN1/AIN2) with inverted direction.
+// Left wheel uses TB6612 channel B (PWMB/BIN1/BIN2) with inverted direction.
+// Right wheel uses channel A (PWMA/AIN1/AIN2).
 constexpr bool LEFT_MOTOR_IS_CHANNEL_A = false;
-constexpr bool INVERT_LEFT_MOTOR = false;
-constexpr bool INVERT_RIGHT_MOTOR = true;
+constexpr bool INVERT_LEFT_MOTOR = true;
+constexpr bool INVERT_RIGHT_MOTOR = false;
 
 constexpr uint8_t MOTOR_PWM_BITS = 8;
 constexpr int MOTOR_PWM_MAX = (1 << MOTOR_PWM_BITS) - 1;
@@ -79,6 +79,16 @@ constexpr std::array<int, SENSOR_COUNT> SENSOR_PINS = BOARD_S3
     : std::array<int, SENSOR_COUNT>{{36, 35, 34, 32, 33}};
 // Analog fallback thresholds for RIGHT_LINE. DO uses the module comparators.
 constexpr std::array<int, SENSOR_COUNT> SENSOR_ANALOG_THRESHOLDS = {{2326, 2322, 572, 2031, 2343}};
+// NodeMCU chay S1..S4, giu S3 o tam. Tat hotfix sau khi thay S5.
+// Chi bat AO fallback khi da noi lai AO va hieu chuan rieng cho S5.
+constexpr bool SENSOR5_DISABLED_4EYE_HOTFIX = true;
+constexpr unsigned LIVE_SENSOR_COUNT = SENSOR_COUNT - (SENSOR5_DISABLED_4EYE_HOTFIX ? 1 : 0);
+constexpr const char* FIRMWARE_ID = SENSOR5_DISABLED_4EYE_HOTFIX
+    ? "line-follow-v5-hrc2026-c21-4eye" : "line-follow-v5-hrc2026-c21";
+constexpr bool SENSOR5_USE_AO_FALLBACK = false;
+constexpr int SENSOR5_AO_THRESHOLD = SENSOR_ANALOG_THRESHOLDS[SENSOR_COUNT - 1]; // 2343 (chỉnh nếu cần)
+static_assert(!(SENSOR5_DISABLED_4EYE_HOTFIX && SENSOR5_USE_AO_FALLBACK),
+              "Enable at most one S5 hotfix mode");
 constexpr uint8_t SENSOR_ADC_BITS = 12;
 constexpr int SENSOR_ADC_MAX = (1 << SENSOR_ADC_BITS) - 1;
 // False: raw HIGH / above-threshold is provisionally active. True reverses it.

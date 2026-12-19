@@ -52,6 +52,12 @@ bool isInvertedWhiteLinePattern(const std::array<bool, SENSOR_COUNT>& black) {
 }
 int classifyBranchTrigger(const LineObservation& line, bool& contiguous) {
     const auto& b = line.black;
+    if constexpr (SENSOR5_DISABLED_4EYE_HOTFIX) {
+        if (line.sharpCorner && b[1] && b[2] && b[3] && !b[0]) {
+            contiguous = true;
+            return 1;
+        }
+    }
     if (line.sharpCorner && b[2] && b[3] && b[4] && !b[0]) {
         contiguous = true;
         return 1;
@@ -108,7 +114,7 @@ LineObservation observeLine(const SensorFrame& frame, SensorInputMode mode,
     if (!frame.rawAvailable) return line;
     std::array<float, SENSOR_COUNT> weights{};
     int strong = 0;
-    for (std::size_t i = 0; i < SENSOR_COUNT; ++i) {
+    for (std::size_t i = 0; i < LIVE_SENSOR_COUNT; ++i) {
         if (mode == SensorInputMode::DIGITAL_DO) {
             weights[i] = line.strength[i] = frame.active[i] ? 1.0f : 0.0f;
             line.black[i] = frame.active[i];
@@ -153,11 +159,44 @@ LineObservation observeLine(const SensorFrame& frame, SensorInputMode mode,
     }
     line.clusterCount = clusters;
     if (mode == SensorInputMode::DIGITAL_DO) {
+        if constexpr (SENSOR5_DISABLED_4EYE_HOTFIX) {
+            const auto& b = line.black;
+            if (b[0] && b[1] && b[2] && b[3]) {
+                line.reading = LineReading::Ambiguous;
+                line.position = 0.0f;
+                line.confidence = 1.0f;
+                line.signal = true;
+                line.outer = true;
+                line.sharpCorner = false;
+                return line;
+            }
+        }
         for (const auto& rule : DIGITAL_CORNER_RULES) {
-            if (frame.active == rule.pattern) {
+            if (line.black == rule.pattern) {
                 line.reading = LineReading::Position;
                 line.position = cal.coordinates[rule.edgeIndex] * rule.scale;
                 line.confidence = rule.confidence;
+                line.signal = true;
+                line.outer = true;
+                line.sharpCorner = true;
+                return line;
+            }
+        }
+        if constexpr (SENSOR5_DISABLED_4EYE_HOTFIX) {
+            const auto& b = line.black;
+            if (!b[0] && !b[1] && !b[2] && b[3] && !b[4]) {
+                line.reading = LineReading::Position;
+                line.position = 1.85f;
+                line.confidence = 0.95f;
+                line.signal = true;
+                line.outer = true;
+                line.sharpCorner = false;
+                return line;
+            }
+            if (!b[0] && b[1] && b[2] && b[3] && !b[4]) {
+                line.reading = LineReading::Position;
+                line.position = 1.75f;
+                line.confidence = 0.95f;
                 line.signal = true;
                 line.outer = true;
                 line.sharpCorner = true;
@@ -321,10 +360,12 @@ FollowOutput LineFollower::drive(FollowOutput output, float steering, int revers
                                  unsigned nowUs, const TuningParameters& settings) {
     // The dashed arc bends right. Limit steering so a radial STOP spoke
     // cannot request reverse. Search and recovery keep their normal limits.
-    if (dashCount_ >= 2 && nowUs - lastDashAt_ < 240000u &&
-        output.state == FollowState::Tracking) {
+    if (dashCount_ >= 2 && nowUs - lastDashAt_ < 320000u &&
+        output.state != FollowState::Search && output.state != FollowState::Ambiguous) {
         output.base = std::min(settings.speed, 115);
-        steering = std::clamp(static_cast<int>(dashPosition_ * 20) + 10, -24, 36);
+        steering = gapBridging_
+                       ? 14
+                       : std::clamp(static_cast<int>(dashPosition_ * 18) + 11, -36, 24);
         reverseLimit = 0;
     }
     // Lower common forward demand first as steering uses the available positive headroom.
@@ -443,8 +484,10 @@ FollowOutput LineFollower::update(const LineObservation& line, const TuningParam
         }
     }
     // Repeated short blanks identify the dashed arc. Count each gap once.
-    if (launchedFromBox_ && runTimeUs_ > 6000000u && !hexModeActive_ && !pastDashes_) {
-        if (dashCount_ && nowUs - lastDashAt_ > 350000u) {
+    if (launchedFromBox_ && runTimeUs_ > 6000000u && !hexModeActive_ && hexExitPhase_ == 0 &&
+        (!hexExitTaken_ || nowUs - hexExitStartUs_ > 1500000u) && !pastDashes_) {
+        const unsigned dashResetUs = dashCount_ >= 10 ? 220000u : 360000u;
+        if (dashCount_ && nowUs - lastDashAt_ > dashResetUs) {
             pastDashes_ = dashCount_ >= 5;
             dashCount_ = 0;
         }
@@ -464,6 +507,7 @@ FollowOutput LineFollower::update(const LineObservation& line, const TuningParam
 FollowOutput LineFollower::control(const LineObservation& rawLine, const TuningParameters& settings,
                                    unsigned nowUs, unsigned dtUs) {
     FollowOutput output;
+    constexpr unsigned ALL_BLACK_COUNT = LIVE_SENSOR_COUNT;
     if (rawLine.reading == LineReading::Invalid) { output.fault = "SENSOR_FAULT"; return output; }
     if (dtUs == 0 || dtUs >= LINE_STALE_US) { output.fault = "STALE_CONTROL"; return output; }
     const bool digital = SENSOR_INPUT_MODE == SensorInputMode::DIGITAL_DO;
@@ -471,12 +515,13 @@ FollowOutput LineFollower::control(const LineObservation& rawLine, const TuningP
     if (startLaunching_) {
         bool exitLaunch = false;
         if (rawLine.reading == LineReading::Position && !rawLine.sharpCorner && rawLine.blackCount <= 2) {
-            if (!rawLine.outer) {
+            if (!rawLine.outer && startLaunchUs_ < 300000u) {
                 startLaunchEdgeUs_ = 0;
                 exitLaunch = true;
             } else {
                 startLaunchEdgeUs_ += dtUs;
-                if (startLaunchEdgeUs_ >= 15000u) {
+                const unsigned edgeHoldUs = startLaunchUs_ >= 300000u ? 20000u : 15000u;
+                if (startLaunchEdgeUs_ >= edgeHoldUs) {
                     startLaunchEdgeUs_ = 0;
                     exitLaunch = true;
                 }
@@ -555,7 +600,7 @@ FollowOutput LineFollower::control(const LineObservation& rawLine, const TuningP
         result.d = pid.d;
         return drive(result, pid.output, 0, nowUs, settings);
     };
-    if (cornerLatchDirection_ != 0 && (nowUs - cornerLatchAt_ > 200000u)) {
+    if (cornerLatchDirection_ != 0 && (nowUs - cornerLatchAt_ > 260000u)) {
         cornerLatchDirection_ = 0;
     }
     if (ignoredBranchDir_ != 0 && (nowUs - ignoredBranchAt_ > LINE_BRANCH_IGNORE_US)) {
@@ -606,30 +651,100 @@ FollowOutput LineFollower::control(const LineObservation& rawLine, const TuningP
                                (rawLine.sharpCorner && rawLine.blackCount == 4))) {
             hasTwoCluster_ = false;
         }
-        if (!invertedZoneActive_ && (!hexModeActive_ || (launchedFromBox_ && runTimeUs_ < 3200000u))) {
+        if (!invertedZoneActive_ && !invertedZoneDone_ && launchedFromBox_ &&
+            invertedActiveUs_ >= 250000u && (SENSOR5_DISABLED_4EYE_HOTFIX || nowUs - invertedExitedAt_ >= 400000u)) {
+            invertedZoneDone_ = true;
+        }
+        const bool inDaoWindow = launchedFromBox_ && !invertedZoneDone_ && !hexModeActive_ &&
+                                 !hexExitTaken_ && !pastDashes_ && courseStage_ == 0 &&
+                                 runTimeUs_ > 800000u && runTimeUs_ < 15000000u;
+        if (!invertedZoneActive_ && !invertedZoneDone_ && !hexExitTaken_ && hexExitPhase_ == 0 &&
+            !pastDashes_ && courseStage_ == 0 &&
+            (!hexModeActive_ || (launchedFromBox_ && runTimeUs_ < 3200000u))) {
             const bool recentTwoCluster = hasTwoCluster_ && (nowUs - lastTwoClusterAt_ <= 50000u);
-            const bool wideWhite = launchedFromBox_ && runTimeUs_ > 800000u && runTimeUs_ < 3500000u &&
+            const bool wideWhite = inDaoWindow &&
                                    line.blackCount == 3 && isInvertedWhiteLinePattern(line.black);
-            if ((line.blackCount == 4 || wideWhite) && line.black[0] && line.black[4] &&
+            const bool fourEyeDao = SENSOR5_DISABLED_4EYE_HOTFIX && line.black[0] &&
+                                    ((line.blackCount == 3 && line.black[3]) ||
+                                     (inDaoWindow && !line.black[2] && (line.black[3] || line.black[1])));
+            if ((((line.blackCount == 4 || wideWhite) && line.black[0] && line.black[4]) || fourEyeDao) &&
                 !recentTwoCluster && (launchedFromBox_ || !branchCommitActive_)) {
                 invertedZoneActive_ = true;
                 invertedBlankUs_ = 0;
+                invertedActiveUs_ = 0;
+                hexModeActive_ = false;
+                wallEntry_ = false;
+                hexYCount_ = 0;
+                hexLeftCornerCount_ = 0;
+                hexLeftCornerLatched_ = false;
+                hexSinceLastYMm_ = 0.0f;
+                hexSinceY2Mm_ = 0.0f;
+                hexApexMm_ = 0.0f;
+                hexLeftHoldUs_ = 0;
+                hexExitTaken_ = false;
             }
         }
         if (invertedZoneActive_) {
+            invertedActiveUs_ = std::min(invertedActiveUs_ + dtUs, 10000000u);
+            const auto finishInverted = [&]() {
+                invertedZoneActive_ = false;
+                invertedExitedAt_ = nowUs;
+            };
             if (line.blackCount == 0) {
                 invertedBlankUs_ += dtUs;
                 if (invertedBlankUs_ >= LINE_INVERTED_BLANK_EXIT_US) {
-                    invertedZoneActive_ = false;
+                    finishInverted();
                 }
             } else {
                 invertedBlankUs_ = 0;
-                if ((!line.black[0] && !line.black[4]) ||
+                if constexpr (SENSOR5_DISABLED_4EYE_HOTFIX) {
+                    unsigned white4 = 0, firstW = 4, lastW = 0;
+                    for (std::size_t i = 0; i < 4; ++i) {
+                        if (!line.black[i]) {
+                            ++white4;
+                            if (firstW == 4) firstW = static_cast<unsigned>(i);
+                            lastW = static_cast<unsigned>(i);
+                        }
+                    }
+                    if (line.blackCount >= 4) {
+                        line.reading = LineReading::Missing;
+                        line.black = {};
+                        line.blackCount = 0;
+                        line.clusterCount = 0;
+                        line.signal = false;
+                        line.outer = false;
+                        line.sharpCorner = false;
+                    } else if (!line.black[0] && !line.black[3]) {
+                        finishInverted();
+                    } else if (white4 == 1 || (white4 == 2 && lastW == firstW + 1)) {
+                        SensorFrame invFrame{};
+                        invFrame.rawAvailable = true;
+                        for (std::size_t i = 0; i < 4; ++i) invFrame.active[i] = !line.black[i];
+                        invFrame.active[4] = false;
+                        line = observeLine(invFrame, SensorInputMode::DIGITAL_DO, LINE_BENCH_CALIBRATION);
+                    } else if (line.black[0] && line.black[3] && line.blackCount >= 3) {
+                        line.reading = LineReading::Missing;
+                        line.black = {};
+                        line.blackCount = 0;
+                        line.clusterCount = 0;
+                        line.signal = false;
+                        line.outer = false;
+                        line.sharpCorner = false;
+                    }
+                } else if (line.blackCount == SENSOR_COUNT) {
+                    line.reading = LineReading::Missing;
+                    line.black = {};
+                    line.blackCount = 0;
+                    line.clusterCount = 0;
+                    line.signal = false;
+                    line.outer = false;
+                    line.sharpCorner = false;
+                } else if ((!line.black[0] && !line.black[4]) ||
                     (line.blackCount <= 2 && line.black[0] && line.black[4])) {
-                    invertedZoneActive_ = false;
+                    finishInverted();
                 } else if (!line.black[2] && line.black[1] && line.black[3] &&
                            (line.black[0] != line.black[4])) {
-                    invertedZoneActive_ = false;
+                    finishInverted();
                     line.reading = LineReading::Position;
                     line.position = 0.0f;
                     line.signal = true;
@@ -641,10 +756,29 @@ FollowOutput LineFollower::control(const LineObservation& rawLine, const TuningP
                     invFrame.rawAvailable = true;
                     for (std::size_t i = 0; i < SENSOR_COUNT; ++i) invFrame.active[i] = !line.black[i];
                     line = observeLine(invFrame, SensorInputMode::DIGITAL_DO, LINE_BENCH_CALIBRATION);
+                } else if (line.black[0] && line.black[4] && line.blackCount >= 3) {
+                    line.reading = LineReading::Missing;
+                    line.black = {};
+                    line.blackCount = 0;
+                    line.clusterCount = 0;
+                    line.signal = false;
+                    line.outer = false;
+                    line.sharpCorner = false;
+                } else if (invertedActiveUs_ >= 150000u && (line.black[0] != line.black[4]) &&
+                           line.blackCount >= 3) {
+                    finishInverted();
+                    line.reading = LineReading::Position;
+                    line.position = 0.0f;
+                    line.signal = true;
+                    line.confidence = 0.85f;
+                    line.outer = false;
+                    line.sharpCorner = false;
                 }
             }
         }
-        const bool symmetricalYPre = rawLine.black[1] && rawLine.black[2] && rawLine.black[3] &&
+        const bool inDaoEntryWindow = inDaoWindow;
+        const bool symmetricalYPre = !SENSOR5_DISABLED_4EYE_HOTFIX && !inDaoEntryWindow &&
+                                     rawLine.black[1] && rawLine.black[2] && rawLine.black[3] &&
                                      !rawLine.black[0] && !rawLine.black[4];
         if (!wasInverted && !invertedZoneActive_ &&
             ((rawLine.clusterCount == 2 && !rawLine.black[2] && !rawLine.black[0] && !rawLine.black[4]) ||
@@ -664,11 +798,11 @@ FollowOutput LineFollower::control(const LineObservation& rawLine, const TuningP
     const bool wideCenter = line.blackCount == 3 && line.black[1] && line.black[2] && line.black[3];
     const bool skewedFork = line.sharpCorner && line.blackCount == 4 &&
                             (!pendingBranchDir_ || nowUs - pendingBranchAt_ < LINE_BRANCH_FILTER_US);
-    const bool wideBorder = line.blackCount == SENSOR_COUNT && invertedBorderUs_ < LINE_FINISH_BORDER_HOLD_US;
+    const bool wideBorder = line.blackCount >= ALL_BLACK_COUNT && invertedBorderUs_ < LINE_FINISH_BORDER_HOLD_US;
     forkApproach_ = digital && !interrupted_ && !invertedZoneActive_ &&
                     (wideCenter || (forkApproach_ && (skewedFork || wideBorder)));
-    if (line.blackCount < SENSOR_COUNT) invertedBorderUs_ = 0;
-    if (rawLine.clusterCount != 2 || rawLine.reading == LineReading::Missing || rawLine.blackCount == SENSOR_COUNT) {
+    if (line.blackCount < ALL_BLACK_COUNT) invertedBorderUs_ = 0;
+    if (rawLine.clusterCount != 2 || rawLine.reading == LineReading::Missing || rawLine.blackCount >= ALL_BLACK_COUNT) {
         branchCommitActive_ = false;
     }
 
@@ -680,7 +814,7 @@ FollowOutput LineFollower::control(const LineObservation& rawLine, const TuningP
     }
     if (digital && !interrupted_ && !invertedZoneActive_ && !hexModeActive_ &&
         !finishBoxProbing_ && !(launchedFromBox_ && runTimeUs_ < 250000u)) {
-        if (rawLine.blackCount == SENSOR_COUNT) {
+        if (rawLine.blackCount >= ALL_BLACK_COUNT) {
             if (!bumpCrossActive_) {
                 bumpCrossActive_ = true;
                 bumpCrossStartUs_ = nowUs;
@@ -694,7 +828,7 @@ FollowOutput LineFollower::control(const LineObservation& rawLine, const TuningP
                                  ? (bumpCount_ + 1)
                                  : 1;
                 lastBumpExitUs_ = nowUs;
-                if (bumpCount_ >= 2 && (!launchedFromBox_ || runTimeUs_ < 3000000u || pastDashes_)) {
+                if (!SENSOR5_DISABLED_4EYE_HOTFIX && bumpCount_ >= 2 && (!launchedFromBox_ || runTimeUs_ < 3000000u || pastDashes_)) {
                     bumpFinishArmed_ = true;
                     bumpFinishArmedAt_ = nowUs;
                     courseStage_ = 3;
@@ -729,7 +863,7 @@ FollowOutput LineFollower::control(const LineObservation& rawLine, const TuningP
     };
 
     // Three distinct transverse bars precede the white finish box.
-    const bool fullBar = line.blackCount == SENSOR_COUNT;
+    const bool fullBar = line.blackCount >= ALL_BLACK_COUNT;
     if (launchedFromBox_ && runTimeUs_ >= 12000000u && fullBar && !onBar_ &&
         (!bars_ || nowUs - lastBarUs_ > 75000u)) {
         bars_ = bars_ && nowUs - lastBarUs_ <= 320000u ? std::min(3u, bars_ + 1) : 1;
@@ -744,14 +878,18 @@ FollowOutput LineFollower::control(const LineObservation& rawLine, const TuningP
                                    (finishApproachLatched_ && (nowUs - finishApproachLatchAt_ <= LINE_FINISH_APPROACH_LATCH_US))));
     const bool inStartExitBorder = digital && !interrupted_ && launchedFromBox_ &&
                                    runTimeUs_ < 250000u;
-    const bool crossingBar = pastDashes_ && bars_ && nowUs - lastBarUs_ < 65000u;
+    // With S5 absent a left elbow can also illuminate all four eyes.
+    // A trailing S1..S3 edge before a blank distinguishes it from a bar.
+    const bool leftElbow = SENSOR5_DISABLED_4EYE_HOTFIX && pastDashes_ &&
+                           line.black[0] && line.black[1] && line.black[2] && !line.black[3];
+    const bool crossingBar = !leftElbow && pastDashes_ && bars_ && nowUs - lastBarUs_ < 65000u;
     const bool allowFinishBorder = barApproach || crossingBar ||
                                    (inFinishApproach && speedBumpBars_ <= LINE_SPEED_BUMP_MAX_BARS &&
-                                   (!launchedFromBox_ || speedBumpBars_ >= 1 || line.blackCount == SENSOR_COUNT));
+                                   (!launchedFromBox_ || speedBumpBars_ >= 1 || line.blackCount >= ALL_BLACK_COUNT));
     const bool holdThinBorder = (inStartExitBorder || allowFinishBorder) &&
                                 finishBorderUs_ < LINE_FINISH_BORDER_HOLD_US;
     const bool borderPattern = line.reading == LineReading::Ambiguous || line.sharpCorner || line.blackCount >= 3 ||
-                               (inFinishApproach && !inStartExitBorder &&
+                               (inFinishApproach && !inStartExitBorder && bars_ < 3 &&
                                 (speedBumpBars_ >= 1 || finishBorderUs_ > 0) && line.outer);
     // The crossing after the dashed arc is straight. Bound the blind time
     // even if the whole sensor bank stays dark.
@@ -768,8 +906,26 @@ FollowOutput LineFollower::control(const LineObservation& rawLine, const TuningP
     // steering feedback. A corner, fork or recovery must earn it again.
     // A slightly oblique transverse edge can light one side a tick early.
     // Only full black can use this grace period, never a blank after a corner.
-    const bool black = line.blackCount == SENSOR_COUNT;
+    const bool black = line.blackCount >= ALL_BLACK_COUNT;
     const bool blank = line.reading == LineReading::Missing;
+    // An acute right bend can briefly leave S3 alone before the stripe
+    // disappears. Remember sustained S3+S4, but reject short straight-line jitter.
+    if (SENSOR5_DISABLED_4EYE_HOTFIX && digital) {
+        if (line.black[2] && line.black[3] && line.blackCount == 2) {
+            rightPairUs_ = std::min(100000u, rightPairUs_ + dtUs);
+            rightPairAt_ = nowUs;
+        } else {
+            if (blank && !interrupted_ && !invertedZoneActive_ && !hexModeActive_ &&
+                !inFinishApproach && rightPairUs_ >= 20000u && nowUs - rightPairAt_ <= 15000u) {
+                direction_ = digitalEdgeDirection_ = INVERT_PID_ERROR ? -1 : 1;
+                digitalEdgeAt_ = nowUs;
+                lastOuter_ = lastSharpCorner_ = true;
+                narrowLineUs_ = 0;
+            }
+            if (blank || !line.black[2] || line.blackCount != 1 || nowUs - rightPairAt_ > dtUs)
+                rightPairUs_ = 0;
+        }
+    }
     const bool skewedEntry = black && pendingBranchDir_ && pendingBranchContiguous_ &&
                              blackEntryGraceUs_ >= dtUs;
     const bool stableApproach = narrowLineUs_ >= LINE_STABLE_APPROACH_US;
@@ -804,20 +960,31 @@ FollowOutput LineFollower::control(const LineObservation& rawLine, const TuningP
         return driveFinishStraight(output, false, inStartExitBorder && !inFinishApproach);
     }
 
-    if (digital && !invertedZoneActive_ && rawLine.blackCount == SENSOR_COUNT &&
+    const bool hexWallPattern = rawLine.blackCount >= ALL_BLACK_COUNT ||
+                                (launchedFromBox_ && invertedZoneDone_ && !hexModeActive_ &&
+                                 !hexExitTaken_ && rawLine.blackCount >= 4);
+    if (digital && !invertedZoneActive_ && hexWallPattern &&
         !finishBoxProbing_ && !inStartExitBorder && !inFinishApproach) {
         sawAllBlack_ = true;
         allBlackAt_ = nowUs;
     }
 
     const bool hexEligible = !hexExitTaken_ && !pastDashes_ &&
-                             (launchedFromBox_ || runTimeUs_ >= LINE_HEX_ENABLE_MIN_RUN_US);
+                             (launchedFromBox_
+                                  ? (runTimeUs_ < 800000u || invertedZoneDone_)
+                                  : runTimeUs_ >= LINE_HEX_ENABLE_MIN_RUN_US);
 
     // Leave START, inverted zones, mapped corners and the white finish box
     // to their own handlers. Never re-arm on a continuous blank or black patch.
-    if ((stableApproach || skewedEntry) && !interrupted_ && !inFinishApproach && !inStartExitBorder &&
+    // After the inverted stripe, a full bar followed by white is the
+    // hexagon entry. Let the T handler see it before the gap probe.
+    const bool approachingHex = SENSOR5_DISABLED_4EYE_HOTFIX && hexEligible &&
+                                (invertedZoneDone_ || hexModeActive_) && sawAllBlack_;
+    if (!approachingHex && (stableApproach || skewedEntry) && !interrupted_ && !inFinishApproach && !inStartExitBorder &&
         !invertedZoneActive_ && !finishBoxProbing_ && (!pendingBranchDir_ || skewedEntry) &&
-        (!launchedFromBox_ || routeSegment_ > 1) && (black || blank)) {
+        !(launchedFromBox_ && pastDashes_ && courseStage_ < 3) &&
+        !(SENSOR5_DISABLED_4EYE_HOTFIX && blank && lastError_ >= 0.4f) &&
+        (!launchedFromBox_ || routeSegment_ > 1) && (black || (blank && !pastDashes_))) {
         if (!skewedEntry) pendingBranchDir_ = 0;
         pendingCenterClearUs_ = 0;
         straightProbe_ = black ? StraightProbe::Black : StraightProbe::Gap;
@@ -837,7 +1004,7 @@ FollowOutput LineFollower::control(const LineObservation& rawLine, const TuningP
         const bool lateMarker = runTimeUs_ >= LINE_FINISH_MARKER_MIN_RUN_US &&
                                 effectiveTravel_ >= LINE_FINISH_MARKER_MIN_TRAVEL;
         if (black && (probeTravelMm_ >= LINE_DARK_FINISH_MM ||
-                      (lateMarker && elapsed + dtUs >= LINE_FINISH_MARKER_US))) {
+                      (!launchedFromBox_ && lateMarker && elapsed + dtUs >= LINE_FINISH_MARKER_US))) {
             base_ = 0;
             motorSigns_ = {};
             output.fault = "FINISH_MARKER";
@@ -854,6 +1021,13 @@ FollowOutput LineFollower::control(const LineObservation& rawLine, const TuningP
     }
 
     if (digital && !invertedZoneActive_) {
+        const unsigned neededLeftForY = (hexYCount_ == 0) ? 2u : 1u;
+        const float minHexYTravelMm = (hexYCount_ == 0) ? 380.0f : 320.0f;
+        const bool hexYTravelReady = !wallEntry_ ||
+                                     (hexLeftCornerCount_ >= neededLeftForY &&
+                                      hexSinceLastYMm_ >= minHexYTravelMm &&
+                                      hexSinceLastYMm_ - hexApexMm_ >= 165.0f) ||
+                                     hexSinceLastYMm_ >= 780.0f;
         if (line.reading == LineReading::Missing && sawAllBlack_ &&
             (nowUs - allBlackAt_ <= LINE_ALL_BLACK_T_WINDOW_US) &&
             !inFinishApproach && !finishBoxProbing_ && !inStartExitBorder &&
@@ -869,15 +1043,45 @@ FollowOutput LineFollower::control(const LineObservation& rawLine, const TuningP
                     wallEntry_ = true;
                     hexYCount_ = 0;
                     lastHexYAt_ = nowUs;
+                    hexLeftCornerCount_ = 0;
+                    lastHexLeftCornerAt_ = 0;
+                    hexLeftCornerLatched_ = false;
+                    hexSinceY2Mm_ = 0.0f;
+                    hexSinceLastYMm_ = 0.0f;
+                    hexApexMm_ = 0.0f;
+                    hexLeftHoldUs_ = 0;
+                    hexExitEdgeConfirmUs_ = 0;
                     hexStraightMm_ = 0.0f;
                     hexExitTaken_ = false;
                 }
             } else {
                 hexModeAt_ = nowUs;
                 hexStraightMm_ = 0.0f;
-                if (nowUs - lastHexYAt_ >= 250000u) {
+                if (hexYCount_ >= 2 && wallEntry_ &&
+                    ((hexLeftCornerCount_ >= 2 && hexSinceY2Mm_ >= 380.0f &&
+                      hexSinceY2Mm_ - hexApexMm_ >= 55.0f) ||
+                     hexSinceY2Mm_ >= 720.0f)) {
+                    hexExitTaken_ = true;
+                    hexModeActive_ = false;
+                    hexStraightMm_ = 0.0f;
+                    hexExitPhase_ = 2;
+                    hexExitStartUs_ = nowUs;
+                    hexExitSawLeft_ = true;
+                    hexExitSawBlankOrEdge_ = true;
+                    hexExitReversing_ = false;
+                    invertedBorderUs_ = 0;
+                } else if (hexYTravelReady && nowUs - lastHexYAt_ >= 450000u) {
                     ++hexYCount_;
                     lastHexYAt_ = nowUs;
+                    hexLeftCornerCount_ = 0;
+                    lastHexLeftCornerAt_ = 0;
+                    hexLeftCornerLatched_ = false;
+                    hexSinceLastYMm_ = 0.0f;
+                    hexApexMm_ = 0.0f;
+                    hexLeftHoldUs_ = 0;
+                    if (hexYCount_ == 2) {
+                        hexSinceY2Mm_ = 0.0f;
+                    }
                 }
             }
             const int steerDir = INVERT_PID_ERROR ? -turnDir : turnDir;
@@ -894,54 +1098,225 @@ FollowOutput LineFollower::control(const LineObservation& rawLine, const TuningP
             gapBridging_ = false;
             curvedGapActive_ = false;
         }
+        // Track travel & opposite-side corners across Hex 1-3 so Y/exit detection
+        // stays robust under 20-30% battery loss and high motor lag.
+        if (hexModeActive_) {
+            const float stepMm = std::max(0.0f, routeSpeedMmS_) * dt;
+            hexSinceLastYMm_ += stepMm;
+            if (hexYCount_ >= 2) {
+                hexSinceY2Mm_ += stepMm;
+            }
+        }
+        if (hexModeActive_) {
+            const bool singleLeft = line.clusterCount == 1 && line.position * hexSide <= -0.95f;
+            const bool hardLeft = line.clusterCount == 1 && line.position * hexSide <= -1.35f;
+            const int hexLeftDir = INVERT_PID_ERROR ? hexSide : -hexSide;
+            const bool searchLeft = interrupted_ && direction_ == hexLeftDir && line.reading == LineReading::Missing;
+            if (singleLeft) {
+                lastHexOuter_ = nowUs;
+                hexLeftHoldUs_ = std::min(hexLeftHoldUs_ + dtUs, 100000u);
+            } else {
+                hexLeftHoldUs_ = 0;
+            }
+            const bool sawLeftCorner = hardLeft || hexLeftHoldUs_ >= 20000u || searchLeft;
+            const float minCornerMm = (hexYCount_ == 0) ? 35.0f : 120.0f;
+            const unsigned minCornerUs = (hexYCount_ == 0) ? 120000u : 250000u;
+            if (sawLeftCorner &&
+                hexSinceLastYMm_ >= minCornerMm &&
+                nowUs - lastHexYAt_ >= minCornerUs &&
+                !hexLeftCornerLatched_ &&
+                (hexLeftCornerCount_ == 0 || nowUs - lastHexLeftCornerAt_ >= 250000u)) {
+                ++hexLeftCornerCount_;
+                lastHexLeftCornerAt_ = nowUs;
+                const unsigned targetApexCorners = (hexYCount_ == 1) ? 1u : 2u;
+                if (hexLeftCornerCount_ == targetApexCorners) {
+                    hexApexMm_ = (hexYCount_ >= 2) ? hexSinceY2Mm_ : hexSinceLastYMm_;
+                }
+                hexLeftCornerLatched_ = true;
+            } else if (line.clusterCount == 1 && line.position * hexSide >= -0.25f) {
+                hexLeftCornerLatched_ = false;
+            }
+        } else {
+            hexLeftHoldUs_ = 0;
+        }
         // At a shared Y keep steering toward the selected side while the opposite
-        // wall sweeps over the array. The final T needs a longer turn.
-        const bool ySplit = line.clusterCount == 2 && !line.black[2] && line.blackCount >= 2;
-        const bool sideWall = hexSide > 0 ? line.black[2] && line.black[3] && line.black[4] && !line.black[0]
-                                         : line.black[2] && line.black[1] && line.black[0] && !line.black[4];
-        if (hexModeActive_ && line.outer && line.clusterCount == 1 && line.position * hexSide < -1.0f)
-            lastHexOuter_ = nowUs;
-        const bool exitReady = nowUs - lastHexOuter_ < 350000u;
-        if (hexModeActive_ && !interrupted_ && nowUs - lastHexYAt_ > 350000u &&
-            ((hexYCount_ < 2 && (ySplit || sideWall)) || (hexYCount_ >= 2 && sideWall && exitReady))) {
-            const bool exit = sideWall && hexYCount_ >= 2;
-            // A recent opposite edge indicates residual yaw into the wall.
-            const bool reversingYaw = nowUs - lastHexOuter_ <= 40000u;
-            hexTurnUs_ = exit ? (reversingYaw ? 190000u : 95000u) : 60000u;
-            extendHexExit_ = exit && wallEntry_ && !reversingYaw;
+        // wall sweeps over the array. The final T uses a closed-loop 2-phase turn.
+        const bool ySplit = line.clusterCount == 2 && !line.black[2] &&
+                            line.blackCount >= (wallEntry_ ? 3u : 2u);
+        const bool sideWall = (SENSOR5_DISABLED_4EYE_HOTFIX && hexSide > 0)
+                                  ? (line.black[1] && line.black[2] && line.black[3] && !line.black[0])
+                                  : (hexSide > 0 ? line.black[2] && line.black[3] && line.black[4] && !line.black[0]
+                                                 : line.black[2] && line.black[1] && line.black[0] && !line.black[4]);
+        const bool exitReady = (nowUs - lastHexOuter_ < 900000u) || (hexSinceY2Mm_ >= 420.0f);
+        const bool pastApexRegion = wallEntry_ &&
+                                    ((hexLeftCornerCount_ >= 2 && hexSinceY2Mm_ >= 380.0f &&
+                                      hexSinceY2Mm_ - hexApexMm_ >= 55.0f) ||
+                                     hexSinceY2Mm_ >= 720.0f) &&
+                                    (nowUs - lastHexOuter_ < 900000u);
+        const bool sideWall4Exit = SENSOR5_DISABLED_4EYE_HOTFIX && hexSide > 0 && pastApexRegion &&
+                                   line.black[2] && line.black[3] && !line.black[0];
+        const bool onExitWallRegion = wallEntry_ &&
+                                      ((hexLeftCornerCount_ >= 2 && hexSinceY2Mm_ >= 400.0f) ||
+                                       (hexSinceY2Mm_ >= 500.0f && exitReady));
+        const bool wideExitWall = (pastApexRegion || onExitWallRegion) &&
+                                  (line.blackCount >= ALL_BLACK_COUNT ||
+                                   (hexSide > 0 ? (line.black[3] && line.black[4] && (line.black[0] || line.black[2]))
+                                                : (line.black[0] && line.black[1] && (line.black[4] || line.black[2]))));
+        const bool overshotOuter = onExitWallRegion && (nowUs - lastHexOuter_ <= 380000u) &&
+                                   (hexSide > 0 ? (!line.black[2] && line.black[3] && line.black[4] && !line.black[0] && !line.black[1])
+                                                : (!line.black[2] && line.black[0] && line.black[1] && !line.black[3] && !line.black[4]));
+        const bool exitCandidate = (pastApexRegion && (sideWall || sideWall4Exit || wideExitWall)) || overshotOuter;
+        if (hexModeActive_ && !interrupted_ && hexYCount_ >= 2 && nowUs - lastHexYAt_ > 350000u && exitCandidate) {
+            hexExitEdgeConfirmUs_ = std::min(hexExitEdgeConfirmUs_ + dtUs, 100000u);
+        } else {
+            hexExitEdgeConfirmUs_ = 0;
+        }
+        const bool exitTrigger = wallEntry_
+                                     ? ((pastApexRegion && (sideWall || sideWall4Exit || wideExitWall)) ||
+                                        (overshotOuter && hexExitEdgeConfirmUs_ >= 10000u))
+                                     : (sideWall && exitReady);
+        const unsigned yRefractoryUs = (hexYCount_ < 2 && wallEntry_) ? 500000u : 350000u;
+        if (hexModeActive_ && !interrupted_ && hexExitPhase_ == 0 && nowUs - lastHexYAt_ > yRefractoryUs &&
+            ((hexYCount_ < 2 && hexYTravelReady && (ySplit || sideWall)) ||
+             (hexYCount_ >= 2 && exitTrigger))) {
+            const bool exit = hexYCount_ >= 2 && exitTrigger;
             if (exit) {
                 hexExitTaken_ = true;
                 hexModeActive_ = false;
+                hexStraightMm_ = 0.0f;
+                hexExitEdgeConfirmUs_ = 0;
+                if (wallEntry_) {
+                    hexExitPhase_ = 1;
+                    hexExitStartUs_ = nowUs;
+                    hexExitSawLeft_ = false;
+                    hexExitSawBlankOrEdge_ = false;
+                    hexExitReversing_ = overshotOuter;
+                    invertedBorderUs_ = 0;
+                } else {
+                    hexTurnUs_ = 95000u;
+                    extendHexExit_ = false;
+                }
             } else {
+                hexTurnUs_ = 65000u;
+                hexYTurnElapsedUs_ = 0;
+                extendHexExit_ = false;
                 ++hexYCount_;
                 lastHexYAt_ = nowUs;
+                hexLeftCornerCount_ = 0;
+                lastHexLeftCornerAt_ = 0;
+                hexLeftCornerLatched_ = false;
+                hexSinceLastYMm_ = 0.0f;
+                hexApexMm_ = 0.0f;
+                hexLeftHoldUs_ = 0;
+                if (hexYCount_ == 2) {
+                    hexSinceY2Mm_ = 0.0f;
+                }
+            }
+        }
+        if (hexExitPhase_ > 0 && !interrupted_) {
+            const unsigned elapsed = nowUs - hexExitStartUs_;
+            const bool oppOuter = hexSide > 0 ? line.black[0] : line.black[4];
+            const bool oppInner = hexSide > 0 ? line.black[1] : line.black[3];
+            const bool sameInner = hexSide > 0 ? (SENSOR5_DISABLED_4EYE_HOTFIX ? line.black[2] : line.black[3]) : line.black[1];
+            const bool sameOuter = hexSide > 0 ? (SENSOR5_DISABLED_4EYE_HOTFIX ? line.black[3] : line.black[4]) : line.black[0];
+            if (oppOuter && (SENSOR5_DISABLED_4EYE_HOTFIX || (elapsed >= 20000u && line.blackCount < ALL_BLACK_COUNT)) &&
+                (sameOuter || !sameInner)) {
+                hexExitSawLeft_ = true;
+            }
+            if (hexExitPhase_ == 1) {
+                if (line.blackCount == 0) {
+                    hexExitPhase_ = 2;
+                    hexExitSawBlankOrEdge_ = true;
+                } else if (elapsed >= 45000u && hexExitSawLeft_ && !oppOuter && !oppInner &&
+                           (SENSOR5_DISABLED_4EYE_HOTFIX ? sameOuter :
+                            (!line.black[2] && (sameInner || sameOuter)))) {
+                    hexExitPhase_ = 2;
+                }
+            }
+            if (hexExitPhase_ == 2) {
+                if (sameOuter) hexExitSawBlankOrEdge_ = true;
+                const bool acquired = elapsed >= 70000u && !oppOuter && !sameOuter &&
+                                      (line.black[2] || (hexExitSawBlankOrEdge_ &&
+                                                         (SENSOR5_DISABLED_4EYE_HOTFIX ? line.black[1] : sameInner)));
+                if (acquired || elapsed >= 550000u) {
+                    hexExitPhase_ = 0;
+                    hexExitSawLeft_ = false;
+                    hexExitSawBlankOrEdge_ = false;
+                    hexExitReversing_ = false;
+                    pendingBranchDir_ = 0;
+                    ignoredBranchDir_ = 0;
+                    cornerLatchDirection_ = 0;
+                    derivativeReady_ = false;
+                    straightUs_ = 0;
+                    pid_.reset();
+                }
+            }
+            if (hexExitPhase_ > 0) {
+                dashCount_ = 0;
+                pendingBranchDir_ = 0;
+                pendingCenterClearUs_ = 0;
+                sawAllBlack_ = false;
+                ambiguity_ = false;
+                straightUs_ = 0;
+                curvedGapEligible_ = false;
+                invertedBorderUs_ = 0;
+                direction_ = INVERT_PID_ERROR ? -hexSide : hexSide;
+                digitalEdgeDirection_ = direction_;
+                digitalEdgeAt_ = nowUs;
+                lastOuter_ = true;
+                lastSharpCorner_ = true;
+                output.error = direction_ * 2.0f;
+                derivativeReady_ = false;
+                pid_.reset();
+                if (hexExitPhase_ == 1 &&
+                    (hexExitReversing_ || (!line.black[2] && sameInner && sameOuter && elapsed < 70000u))) {
+                    base_ = output.base = 20;
+                    return finishStep(drive(output, direction_ * 95, 120, nowUs, settings), true);
+                }
+                if (hexExitPhase_ == 2 && line.blackCount == 0) {
+                    base_ = output.base = 25;
+                    return finishStep(drive(output, direction_ * 95, 120, nowUs, settings), true);
+                }
+                base_ = output.base = 85;
+                return finishStep(drive(output, direction_ * 85, 0, nowUs, settings), true);
             }
         }
         if (hexTurnUs_ && !interrupted_) {
-            // If the centre eye loses the wall early while the outer eye
-            // still sees the branch, allow extra time for yaw to catch up.
-            if (extendHexExit_ && hexTurnUs_ >= 55000u &&
-                !line.black[2] && line.black[hexSide > 0 ? 4 : 0]) {
-                extendHexExit_ = false;
-                hexTurnUs_ += 95000u;
+            if (!hexExitTaken_) {
+                hexYTurnElapsedUs_ = std::min(hexYTurnElapsedUs_ + dtUs, 500000u);
+                const bool cleanBranch = hexYTurnElapsedUs_ >= 25000u &&
+                                         line.reading == LineReading::Position &&
+                                         !line.outer && !line.sharpCorner && line.blackCount <= 2;
+                if (cleanBranch) {
+                    hexTurnUs_ = 0;
+                } else {
+                    const bool oppEdge = hexSide > 0 ? line.black[0] : line.black[4];
+                    const bool stillInSplit = line.clusterCount == 2 || line.blackCount >= 3 || oppEdge;
+                    if (hexTurnUs_ <= dtUs && stillInSplit && hexYTurnElapsedUs_ < 135000u) {
+                        hexTurnUs_ = 2 * dtUs;
+                    }
+                }
             }
-            hexTurnUs_ = hexTurnUs_ > dtUs ? hexTurnUs_ - dtUs : 0;
-            pendingBranchDir_ = 0;
-            direction_ = INVERT_PID_ERROR ? -hexSide : hexSide;
-            lastOuter_ = true;
-            lastSharpCorner_ = true;
-            base_ = output.base = 25;
-            output.error = direction_ * 2.0f;
-            derivativeReady_ = false;
-            pid_.reset();
-            if (hexExitTaken_) {
-                digitalEdgeDirection_ = direction_;
-                digitalEdgeAt_ = nowUs;
-                curvedGapEligible_ = false;
-                output.base = base_ = 20;
-                return finishStep(drive(output, direction_ * 90, 120, nowUs, settings), true);
+            if (hexTurnUs_) {
+                hexTurnUs_ = hexTurnUs_ > dtUs ? hexTurnUs_ - dtUs : 0;
+                pendingBranchDir_ = 0;
+                direction_ = INVERT_PID_ERROR ? -hexSide : hexSide;
+                lastOuter_ = true;
+                lastSharpCorner_ = true;
+                // Carry forward speed through the Y so S4 can reach the new stripe.
+                base_ = output.base = SENSOR5_DISABLED_4EYE_HOTFIX ? 55 : 25;
+                output.error = direction_ * 2.0f;
+                derivativeReady_ = false;
+                pid_.reset();
+                if (hexExitTaken_) {
+                    digitalEdgeDirection_ = direction_;
+                    digitalEdgeAt_ = nowUs;
+                    curvedGapEligible_ = false;
+                    output.base = base_ = 20;
+                    return finishStep(drive(output, direction_ * 90, 120, nowUs, settings), true);
+                }
+                return finishStep(drive(output, direction_ * (SENSOR5_DISABLED_4EYE_HOTFIX ? 95 : 105), 100, nowUs, settings), true);
             }
-            return finishStep(drive(output, direction_ * 105, 100, nowUs, settings), true);
         }
         if (pendingBranchDir_ != 0) {
             const bool withinCornerWindow = nowUs - pendingBranchAt_ <= LINE_BRANCH_CORNER_WINDOW_US;
@@ -1010,7 +1385,34 @@ FollowOutput LineFollower::control(const LineObservation& rawLine, const TuningP
             }
         }
 
-        if (ignoredBranchDir_ != 0 && !interrupted_ && line.blackCount > 0 && line.blackCount < SENSOR_COUNT) {
+        // Post-hex straight X-crossing guard: never turn left onto the diagonal.
+        if (launchedFromBox_ && hexExitTaken_ && hexExitPhase_ == 0 && !pastDashes_ &&
+            dashCount_ == 0 && !interrupted_ &&
+            (nowUs - hexExitStartUs_ >= 500000u) && (nowUs - hexExitStartUs_ <= 3000000u)) {
+            if (line.clusterCount == 2 && line.black[0] && (line.black[3] || line.black[4])) {
+                ignoredBranchDir_ = -1;
+                ignoredBranchAt_ = nowUs;
+                line.reading = LineReading::Position;
+                line.position = line.rightClusterPos;
+                line.confidence = std::max(line.confidence, 0.85f);
+                line.signal = true;
+                line.outer = std::abs(line.rightClusterPos) >= 1.4f;
+                line.sharpCorner = false;
+            } else if (line.blackCount >= 3 && (line.black[2] || line.black[3]) && line.black[0]) {
+                ignoredBranchDir_ = -1;
+                ignoredBranchAt_ = nowUs;
+            }
+        }
+
+        // Dashed arc guard: ignore right-side radial STOP spokes so the robot stays on the outer arc.
+        if (launchedFromBox_ && !pastDashes_ && dashCount_ >= 2 &&
+            nowUs - lastDashAt_ < 320000u && !interrupted_ &&
+            line.black[4] && (line.black[1] || line.black[2]) && line.blackCount < ALL_BLACK_COUNT) {
+            ignoredBranchDir_ = 1;
+            ignoredBranchAt_ = nowUs;
+        }
+
+        if (ignoredBranchDir_ != 0 && !interrupted_ && line.blackCount > 0 && line.blackCount < ALL_BLACK_COUNT) {
             if (line.clusterCount == 2) {
                 const float chosenPos = ignoredBranchDir_ > 0 ? line.leftClusterPos : line.rightClusterPos;
                 line.reading = LineReading::Position;
@@ -1027,7 +1429,7 @@ FollowOutput LineFollower::control(const LineObservation& rawLine, const TuningP
 
         bool contiguousBranch = false;
         int triggerDir = (!interrupted_ && !settling_ && !enteringFork && !branchCommitActive_ && cornerLatchDirection_ == 0 &&
-                          line.blackCount < SENSOR_COUNT)
+                          line.blackCount < ALL_BLACK_COUNT)
                              ? classifyBranchTrigger(line, contiguousBranch)
                              : 0;
         if (triggerDir != 0 && triggerDir == ignoredBranchDir_) triggerDir = 0;
@@ -1035,8 +1437,9 @@ FollowOutput LineFollower::control(const LineObservation& rawLine, const TuningP
             const int exitDir = hexSide;
             if (!hexExitTaken_ && contiguousBranch && triggerDir == exitDir && (!wallEntry_ || hexYCount_ < 2 || exitReady)) {
                 triggerDir = 0;
-                if ((hexYCount_ >= 2 && (nowUs - lastHexYAt_ >= 350000u) && (!wallEntry_ || exitReady)) ||
-                    (nowUs - hexModeAt_ >= 2000000u)) {
+                if (!wallEntry_ &&
+                    ((hexYCount_ >= 2 && (nowUs - lastHexYAt_ >= 350000u)) ||
+                     (nowUs - hexModeAt_ >= 2000000u))) {
                     hexExitTaken_ = true;
                     hexModeActive_ = false;
                     hexStraightMm_ = 0.0f;
@@ -1091,6 +1494,16 @@ FollowOutput LineFollower::control(const LineObservation& rawLine, const TuningP
                 output.d = pid.d;
                 return finishStep(drive(output, pid.output, 0, nowUs, settings), true);
             }
+            if (pendingBranchContiguous_) {
+                const int steerDir = INVERT_PID_ERROR ? -triggerDir : triggerDir;
+                direction_ = steerDir;
+                digitalEdgeDirection_ = steerDir;
+                digitalEdgeAt_ = nowUs;
+                cornerLatchDirection_ = steerDir;
+                cornerLatchAt_ = nowUs;
+                lastOuter_ = true;
+                lastSharpCorner_ = true;
+            }
             pendingBranchDir_ = 0;
             pendingCenterClearUs_ = 0;
             if (!pendingBranchContiguous_) {
@@ -1119,19 +1532,49 @@ FollowOutput LineFollower::control(const LineObservation& rawLine, const TuningP
 
         // An off-center Y can start with 01011 or 11010, also valid STOP patterns.
         const bool boxSplit = hexEligible && (line.reading == LineReading::Ambiguous || (hexModeActive_ && !line.black[2]));
-        if (!interrupted_ && (boxSplit || enteringFork || branchCommitActive_) &&
-            line.clusterCount == 2 && line.blackCount < SENSOR_COUNT) {
+        const bool blockHexCommitNoise = SENSOR5_DISABLED_4EYE_HOTFIX && launchedFromBox_ &&
+                                         (line.blackCount < 3 ||
+                                          (invertedZoneDone_ && !hexModeActive_ && line.blackCount < 4));
+        if (!interrupted_ && !blockHexCommitNoise && (boxSplit || enteringFork || branchCommitActive_) &&
+            line.clusterCount == 2 && line.blackCount < ALL_BLACK_COUNT) {
             if (!branchCommitActive_) {
                 branchCommitActive_ = true;
                 branchCommitStartedAt_ = nowUs;
                 branchCommitSide_ = hexSide;
             }
-            hexModeActive_ = !launchedFromBox_ || runTimeUs_ < 800000u || runTimeUs_ > 3500000u;
-            hexModeAt_ = nowUs;
-            hexStraightMm_ = 0.0f;
-            if (hexYCount_ == 0 || (nowUs - lastHexYAt_ >= 200000u)) {
-                ++hexYCount_;
-                lastHexYAt_ = nowUs;
+            const bool wasHexMode = hexModeActive_;
+            const bool allowHexMode = !hexExitTaken_ &&
+                                      (!launchedFromBox_ || runTimeUs_ < 800000u || invertedZoneDone_);
+            if (allowHexMode) {
+                hexModeActive_ = true;
+                hexModeAt_ = nowUs;
+                hexStraightMm_ = 0.0f;
+                if (!wasHexMode && launchedFromBox_ && invertedZoneDone_) {
+                    wallEntry_ = true;
+                    hexYCount_ = 0;
+                    lastHexYAt_ = nowUs;
+                    hexLeftCornerCount_ = 0;
+                    lastHexLeftCornerAt_ = 0;
+                    hexLeftCornerLatched_ = false;
+                    hexSinceY2Mm_ = 0.0f;
+                    hexSinceLastYMm_ = 0.0f;
+                    hexApexMm_ = 0.0f;
+                    hexLeftHoldUs_ = 0;
+                    hexExitEdgeConfirmUs_ = 0;
+                } else if (wallEntry_ ? (hexYTravelReady && nowUs - lastHexYAt_ >= 450000u)
+                                      : (hexYCount_ == 0 || (nowUs - lastHexYAt_ >= 200000u))) {
+                    ++hexYCount_;
+                    lastHexYAt_ = nowUs;
+                    hexLeftCornerCount_ = 0;
+                    lastHexLeftCornerAt_ = 0;
+                    hexLeftCornerLatched_ = false;
+                    hexSinceLastYMm_ = 0.0f;
+                    hexApexMm_ = 0.0f;
+                    hexLeftHoldUs_ = 0;
+                    if (hexYCount_ == 2) {
+                        hexSinceY2Mm_ = 0.0f;
+                    }
+                }
             }
             if (nowUs - branchCommitStartedAt_ < LINE_HEX_COMMIT_MAX_US) {
                 float chosenPos = branchCommitSide_ > 0 ? line.rightClusterPos : line.leftClusterPos;
@@ -1149,6 +1592,20 @@ FollowOutput LineFollower::control(const LineObservation& rawLine, const TuningP
         }
     }
 
+    if (digital && interrupted_ && cornerLatchDirection_ != 0 &&
+        (nowUs - cornerLatchAt_ <= 240000u) &&
+        line.reading == LineReading::Position && line.blackCount == 1 && line.outer) {
+        const float errPos = INVERT_PID_ERROR ? -line.position : line.position;
+        if (sign(errPos) == -cornerLatchDirection_) {
+            line.reading = LineReading::Missing;
+            line.black = {};
+            line.blackCount = 0;
+            line.clusterCount = 0;
+            line.signal = false;
+            line.outer = false;
+            line.sharpCorner = false;
+        }
+    }
     if (line.reading == LineReading::Position) {
         mapValidSamples_ = std::min(mapValidSamples_ + 1, LINE_REACQUIRE_SAMPLES);
         if (mapValidSamples_ == LINE_REACQUIRE_SAMPLES) mapBlindUs_ = 0;
@@ -1157,21 +1614,26 @@ FollowOutput LineFollower::control(const LineObservation& rawLine, const TuningP
         mapBlindUs_ = std::min(mapBlindUs_ + dtUs, LINE_MAP_BRIDGE_US + 1);
     }
     if (line.reading != LineReading::Position) {
-        if (!(digital && line.blackCount == SENSOR_COUNT && pendingBranchDir_ != 0 &&
+        if (!(digital && (line.blackCount >= ALL_BLACK_COUNT || line.reading == LineReading::Ambiguous) &&
+              pendingBranchDir_ != 0 &&
               (nowUs - pendingBranchAt_ <= LINE_BRANCH_CORNER_WINDOW_US))) {
             pendingBranchDir_ = 0;
             pendingCenterClearUs_ = 0;
         }
         const bool latchedCorner = cornerLatchDirection_ != 0 && (nowUs - cornerLatchAt_ <= 150000u);
-        const bool allowAllBlack = latchedCorner && line.blackCount == SENSOR_COUNT;
+        const bool allowAllBlack = latchedCorner && line.blackCount >= ALL_BLACK_COUNT;
         const bool borderEligible = invertedZoneActive_ ||
                                     (launchedFromBox_ ? (courseStage_ < 3)
                                                       : (runTimeUs_ >= LINE_HEX_ENABLE_MIN_RUN_US &&
                                                          runTimeUs_ < LINE_FINISH_MARKER_MIN_RUN_US));
-        const unsigned borderLimit = LINE_FINISH_BORDER_HOLD_US;
+        const bool inDaoEntryBorder = launchedFromBox_ && !invertedZoneDone_ && !invertedZoneActive_ &&
+                                      !hexModeActive_ && !hexExitTaken_ && !pastDashes_ && courseStage_ == 0 &&
+                                      runTimeUs_ > 800000u && runTimeUs_ < 15000000u &&
+                                      line.blackCount >= ALL_BLACK_COUNT;
+        const unsigned borderLimit = inDaoEntryBorder ? 85000u : LINE_FINISH_BORDER_HOLD_US;
         const bool inInvertedBorder = digital && !interrupted_ && !allowAllBlack &&
                                       line.reading == LineReading::Ambiguous &&
-                                      line.blackCount == SENSOR_COUNT &&
+                                      line.blackCount >= ALL_BLACK_COUNT &&
                                       (borderEligible || forkApproach_) &&
                                       invertedBorderUs_ < borderLimit;
         if (inInvertedBorder) {
@@ -1185,7 +1647,7 @@ FollowOutput LineFollower::control(const LineObservation& rawLine, const TuningP
             }
             return driveFinishStraight(output, false, false);
         }
-        if (line.reading == LineReading::Ambiguous && line.blackCount == SENSOR_COUNT && !allowAllBlack &&
+        if (line.reading == LineReading::Ambiguous && line.blackCount >= ALL_BLACK_COUNT && !allowAllBlack &&
             (!launchedFromBox_ || courseStage_ == 3) &&
             runTimeUs_ >= LINE_FINISH_MARKER_MIN_RUN_US && effectiveTravel_ >= LINE_FINISH_MARKER_MIN_TRAVEL) {
             finishBoxProbing_ = false;
@@ -1203,7 +1665,7 @@ FollowOutput LineFollower::control(const LineObservation& rawLine, const TuningP
                                      !branchCommitActive_ &&
                                      direction_ != 0 && digitalEdgeDirection_ == direction_ &&
                                      (nowUs - digitalEdgeAt_ <= 200000u) &&
-                                     (line.blackCount < SENSOR_COUNT || allowAllBlack);
+                                     (line.blackCount < ALL_BLACK_COUNT || allowAllBlack);
         if (cornerAmbiguous) {
             finishBoxProbing_ = false;
             finishBoxTravelMm_ = 0.0f;
@@ -1235,7 +1697,8 @@ FollowOutput LineFollower::control(const LineObservation& rawLine, const TuningP
                                      !lastSharpCorner_;
         const bool finishApproachReady = barApproach || (inFinishApproach && !lastOuter_ &&
                                          (!launchedFromBox_ || speedBumpBars_ >= 1 || noEdgeUs_ >= LINE_FINISH_BOX_APPROACH_US));
-        const bool finishBoxEligible = line.reading == LineReading::Missing && digital && !interrupted_ &&
+        const bool finishBoxEligible = (!SENSOR5_DISABLED_4EYE_HOTFIX || barApproach) &&
+                                       line.reading == LineReading::Missing && digital && !interrupted_ &&
                                        (bumpFinishReady || finishApproachReady ||
                                         (!pastDashes_ && courseStage_ == 3 && hasValidHistory_ && !lastOuter_ &&
                                          std::abs(lastError_) <= 1.05f &&
@@ -1269,14 +1732,17 @@ FollowOutput LineFollower::control(const LineObservation& rawLine, const TuningP
         finishBoxProbing_ = false;
         finishBoxTravelMm_ = 0.0f;
         // Curved "Mat line" open-loop curvature hold takes precedence over legacy hrc::route bridging.
+        const bool inDashArc = dashCount_ >= 2 && nowUs - lastDashAt_ < 320000u;
         if (line.reading == LineReading::Missing && digital && !interrupted_ &&
-            hasValidHistory_ && launchedFromBox_ && !pastDashes_ && curvedGapEligible_ && !lastSharpCorner_ &&
-            (!lastOuter_ || curveLevel_ >= 0.35f)) {
+            hasValidHistory_ && launchedFromBox_ && !pastDashes_ &&
+            ((curvedGapEligible_ && !lastSharpCorner_ && (!lastOuter_ || curveLevel_ >= 0.35f)) ||
+             inDashArc)) {
             if (!gapBridging_) {
                 gapBridging_ = true;
                 gapStartedAt_ = nowUs;
             }
-            if (nowUs - gapStartedAt_ < LINE_CURVE_GAP_BRIDGE_US) {
+            const unsigned curveGapLimit = inDashArc ? 300000u : LINE_CURVE_GAP_BRIDGE_US;
+            if (nowUs - gapStartedAt_ < curveGapLimit) {
                 curvedGapActive_ = true;
                 hasCurvedGap_ = true;
                 lastCurvedGapAt_ = nowUs;
@@ -1382,7 +1848,6 @@ FollowOutput LineFollower::control(const LineObservation& rawLine, const TuningP
         if (!interrupted_) {
             interrupted_ = true;
             interruptedAt_ = gapBridging_ ? gapStartedAt_ : nowUs;
-            cornerLatchDirection_ = 0;
         }
         // Two consistent sightings can straddle one dropped digital sample.
         // Coast on that sample instead of issuing another search pivot.
@@ -1406,7 +1871,7 @@ FollowOutput LineFollower::control(const LineObservation& rawLine, const TuningP
         reverseAtEdge_ = false;
         const unsigned unavailableUs = nowUs - interruptedAt_;
         if (line.reading == LineReading::Ambiguous) {
-            if (line.blackCount == SENSOR_COUNT) cornerLatchDirection_ = 0;
+            if (line.blackCount >= ALL_BLACK_COUNT) cornerLatchDirection_ = 0;
             if (!ambiguity_) ambiguityAt_ = nowUs;
             ambiguity_ = true;
             base_ = 0;
@@ -1426,8 +1891,11 @@ FollowOutput LineFollower::control(const LineObservation& rawLine, const TuningP
                                        interruptedAt_ - digitalEdgeAt_ <= 250000u;
         const unsigned primarySearchUs = recentDigitalEdge ? LINE_DO_EDGE_SEARCH_US : LINE_PRIMARY_SEARCH_US;
         const int direction = unavailableUs < primarySearchUs ? direction_ : -direction_;
+        const int baseSharpLimit = SENSOR5_DISABLED_4EYE_HOTFIX && direction < 0
+                                       ? std::min(LINE_SEARCH_PWM_LIMIT, settings.pivotSpeed + 45)
+                                       : std::min(settings.pivotSpeed, LINE_SEARCH_PWM_LIMIT);
         const int searchLimit = recentDigitalEdge && lastSharpCorner_
-                                    ? std::min(settings.pivotSpeed, LINE_SEARCH_PWM_LIMIT)
+                                    ? baseSharpLimit
                                     : LINE_SEARCH_PWM_LIMIT;
         int effort = std::min(settings.speed, searchLimit);
         if (direction < 0) {
@@ -1443,6 +1911,14 @@ FollowOutput LineFollower::control(const LineObservation& rawLine, const TuningP
             output.right = std::min(wheelDuty(effort, 1, nowUs, settings), searchLimit);
             if (output.right > LINE_LEFT_INNER_PWM) output.left = LINE_LEFT_INNER_PWM;
             else output.right = 0;
+            return finishStep(output, false);
+        }
+        // On the dashed arc, arc forward-right instead of reverse-pivoting onto the inner R231 circle.
+        if (launchedFromBox_ && !pastDashes_ && dashCount_ >= 2 && nowUs - lastDashAt_ < 500000u) {
+            const int leftDuty = std::min(125, settings.speed);
+            const int rightDuty = std::min(70, settings.speed);
+            output.left = wheelDuty(leftDuty, 0, nowUs, settings);
+            output.right = wheelDuty(rightDuty, 1, nowUs, settings);
             return finishStep(output, false);
         }
         // A rightward search can pivot with the right wheel in reverse.
@@ -1639,7 +2115,7 @@ FollowOutput LineFollower::control(const LineObservation& rawLine, const TuningP
             }
         }
     }
-    if (hexModeActive_) target = std::min(target, 115.0f);
+    if (hexModeActive_) target = std::min(target, hexYCount_ >= 2 ? 88.0f : 108.0f);
     if (pastDashes_) target = std::min(target, 130.0f);
     if (output.state == FollowState::Recover) {
         target = std::min(target, std::min(settings.speed * 0.64f, 108.0f));

@@ -27,6 +27,8 @@ IDEAL_MOTOR = {"BASE_SPEED": "60", "LINE_FF_START": "{{0,0,0,0}}", "LINE_FF_SUST
 
 
 def configure(changes):
+    # Legacy scenarios below exercise the complete five-eye array.
+    changes = {"SENSOR5_DISABLED_4EYE_HOTFIX": "false", **changes}
     text = CONFIG
     for key, value in changes.items():
         text, count = re.subn(rf"({key} = )[^;]+;", rf"\g<1>{value};", text)
@@ -61,6 +63,8 @@ def build(folder, changes, expect_failure=False,
 def main():
     with tempfile.TemporaryDirectory(prefix="hustroy-motor-tests-") as temporary:
         folder = Path(temporary)
+        build(folder, {"SENSOR5_DISABLED_4EYE_HOTFIX": "true"}, target="CONFIG_IDF_TARGET_ESP32")
+        subprocess.run([str(folder / "test"), "four-eye"], check=True)
         # Verify the actual enabled bench mapping too; no physical GPIO access.
         if "MOTOR_HARDWARE_ENABLED = true;" in CONFIG:
             build(folder, {})
