@@ -146,6 +146,12 @@ private:
     unsigned straightUs_ = 0;
     unsigned runTimeUs_ = 0;
     float effectiveTravel_ = 0.0f;
+    unsigned narrowLineUs_ = 0;
+    unsigned blackEntryGraceUs_ = 0;
+    enum class StraightProbe { None, Gap, Black };
+    StraightProbe straightProbe_ = StraightProbe::None;
+    float probeTravelMm_ = 0;
+    unsigned probeStartedAt_ = 0;
     unsigned noEdgeUs_ = 0;
     bool finishBoxProbing_ = false;
     unsigned finishBoxStartedAt_ = 0;

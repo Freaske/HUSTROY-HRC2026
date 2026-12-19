@@ -278,7 +278,15 @@ void runLineV5LogicChecks() {
         for (unsigned i = 0; i < 100; ++i) noisyTick(centerDigital);
         result = noisyTick(blank);
         assert(result.state == FollowState::Tracking && result.left == result.right && result.left > 0);
-        for (unsigned i = 0; i <= LINE_DO_CENTER_GAP_BRIDGE_US / LINE_PERIOD_US; ++i) result = noisyTick(blank);
+        // At 115 PWM, 160 ms spans about 103 mm. A longer blank must
+        // still exhaust the distance/time budget and enter search.
+        for (unsigned i = 1; i <= LINE_STRAIGHT_BRIDGE_MAX_US / LINE_PERIOD_US; ++i) {
+            result = noisyTick(blank);
+            if (i * LINE_PERIOD_US <= 160000u) {
+                assert(!result.fault && result.state == FollowState::Tracking);
+                assert(result.left == result.right && result.left > 0);
+            }
+        }
         assert(result.state == FollowState::Search && result.left == 0 && result.right == 0);
         for (int blanks : {2, 1}) {
             noisyTick(centerDigital);
@@ -515,6 +523,34 @@ void runLineV5LogicChecks() {
         result = fastStraight.update(leftInner, fast150, fNow + LINE_PERIOD_US, LINE_PERIOD_US);
         assert(result.right > result.left && result.left >= 65 && result.right >= 130);
 
+        // A brief transverse bar must clear without triggering the finish.
+        // The same entry followed by sustained black should park and brake.
+        for (bool skewed : {false, true}) {
+            LineFollower crossing;
+            unsigned clock = 0;
+            const auto tick = [&](const LineObservation& obs) {
+                clock += LINE_PERIOD_US;
+                return crossing.update(obs, fastSettings, clock, LINE_PERIOD_US);
+            };
+            const auto black = digitalSample({1,1,1,1,1});
+            for (int i = 0; i < 80; ++i) tick(centerDigital);
+            if (skewed) tick(digitalSample({0,0,1,1,1}));
+            for (int i = 0; i < 6; ++i) {
+                const auto pass = tick(black);
+                assert(!pass.fault && pass.left > 0 && pass.left == pass.right);
+            }
+            for (int i = 0; i < 80; ++i) {
+                const auto back = tick(centerDigital);
+                assert(!back.fault && back.state == FollowState::Tracking);
+            }
+            if (skewed) tick(digitalSample({1,1,1,0,0}));
+            FollowOutput parked;
+            for (unsigned t = 0; t <= LINE_STRAIGHT_BRIDGE_MAX_US && !parked.fault; t += LINE_PERIOD_US)
+                parked = tick(black);
+            assert(parked.fault && std::string(parked.fault) == "FINISH_MARKER");
+            assert(parked.left == 0 && parked.right == 0);
+        }
+
         // 10. Finish detection by wide transverse black bar (FINISH_MARKER): ignored early, stops after lap budget
         LineFollower markerEarly;
         unsigned mNow = 0;
@@ -548,7 +584,7 @@ void runLineV5LogicChecks() {
             boxPremature.update(centerDigital, hrcSettings, pNow, LINE_PERIOD_US);
         }
         FollowOutput pOut;
-        for (int i = 0; i < 12; ++i) {
+        for (unsigned i = 0; i <= LINE_STRAIGHT_BRIDGE_MAX_US / LINE_PERIOD_US; ++i) {
             pNow += LINE_PERIOD_US;
             pOut = boxPremature.update(blank, hrcSettings, pNow, LINE_PERIOD_US);
         }
@@ -560,7 +596,7 @@ void runLineV5LogicChecks() {
         for (int i = 0; i < 840; ++i) { pNow += LINE_PERIOD_US; boxStage2.update(centerDigital, hrcSettings, pNow, LINE_PERIOD_US); }
         for (int i = 0; i < 250; ++i) { pNow += LINE_PERIOD_US; boxStage2.update(digitalSample({0,0,0,1,0}), hrcSettings, pNow, LINE_PERIOD_US); }
         for (int i = 0; i < 80; ++i) { pNow += LINE_PERIOD_US; boxStage2.update(centerDigital, hrcSettings, pNow, LINE_PERIOD_US); }
-        for (int i = 0; i < 12; ++i) {
+        for (unsigned i = 0; i <= LINE_STRAIGHT_BRIDGE_MAX_US / LINE_PERIOD_US; ++i) {
             pNow += LINE_PERIOD_US;
             pOut = boxStage2.update(blank, hrcSettings, pNow, LINE_PERIOD_US);
         }

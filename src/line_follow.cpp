@@ -621,6 +621,27 @@ FollowOutput LineFollower::control(const LineObservation& rawLine, const TuningP
     const bool borderPattern = line.reading == LineReading::Ambiguous || line.sharpCorner || line.blackCount >= 3 ||
                                (inFinishApproach && !inStartExitBorder &&
                                 (speedBumpBars_ >= 1 || finishBorderUs_ > 0) && line.outer);
+    // Only a sustained, near-centered stripe permits straight travel without
+    // steering feedback. A corner, fork or recovery must earn it again.
+    // A slightly oblique transverse edge can light one side a tick early.
+    // Only full black can use this grace period, never a blank after a corner.
+    const bool black = line.blackCount == SENSOR_COUNT;
+    const bool blank = line.reading == LineReading::Missing;
+    const bool skewedEntry = black && pendingBranchDir_ && pendingBranchContiguous_ &&
+                             blackEntryGraceUs_ >= dtUs;
+    const bool stableApproach = narrowLineUs_ >= LINE_STABLE_APPROACH_US;
+    const bool narrow = digital && !interrupted_ && !invertedZoneActive_ &&
+                        line.reading == LineReading::Position && line.black[2] &&
+                        line.blackCount <= 2 && !line.outer;
+    narrowLineUs_ = narrow ? std::min(narrowLineUs_ + dtUs, LINE_STABLE_APPROACH_US) : 0;
+    if (line.sharpCorner && line.black[2]) {
+        blackEntryGraceUs_ = stableApproach ? 2 * LINE_PERIOD_US :
+                             (blackEntryGraceUs_ > dtUs ? blackEntryGraceUs_ - dtUs : 0);
+    } else {
+        blackEntryGraceUs_ = 0;
+    }
+    if ((straightProbe_ == StraightProbe::Black && !black) ||
+        (straightProbe_ == StraightProbe::Gap && !blank)) straightProbe_ = StraightProbe::None;
     if (holdThinBorder && borderPattern) {
         if (inFinishApproach && !inStartExitBorder && !inSpeedBumpBar_) {
             inSpeedBumpBar_ = true;
@@ -637,6 +658,46 @@ FollowOutput LineFollower::control(const LineObservation& rawLine, const TuningP
         pendingBranchDir_ = 0;
         pendingCenterClearUs_ = 0;
         return driveFinishStraight(output, false, inStartExitBorder && !inFinishApproach);
+    }
+
+    // Leave START, inverted zones, mapped corners and the white finish box
+    // to their own handlers. Never re-arm on a continuous blank or black patch.
+    if ((stableApproach || skewedEntry) && !interrupted_ && !inFinishApproach && !inStartExitBorder &&
+        !invertedZoneActive_ && !finishBoxProbing_ && (!pendingBranchDir_ || skewedEntry) &&
+        (!launchedFromBox_ || routeSegment_ > 1) && (black || blank)) {
+        pendingBranchDir_ = 0;
+        pendingCenterClearUs_ = 0;
+        straightProbe_ = black ? StraightProbe::Black : StraightProbe::Gap;
+        probeStartedAt_ = nowUs;
+        probeTravelMm_ = 0;
+        straightUs_ = 0;
+        derivativeReady_ = false;
+        pid_.reset();
+        if (blank) {
+            gapBridging_ = true;
+            gapStartedAt_ = nowUs;
+        }
+    }
+    if (straightProbe_ != StraightProbe::None) {
+        const unsigned elapsed = nowUs - probeStartedAt_;
+        if (elapsed) probeTravelMm_ += std::max(0.0f, routeSpeedMmS_) * dt;
+        const bool lateMarker = runTimeUs_ >= LINE_FINISH_MARKER_MIN_RUN_US &&
+                                effectiveTravel_ >= LINE_FINISH_MARKER_MIN_TRAVEL;
+        if (black && (probeTravelMm_ >= LINE_DARK_FINISH_MM ||
+                      (lateMarker && elapsed + dtUs >= LINE_FINISH_MARKER_US))) {
+            base_ = 0;
+            motorSigns_ = {};
+            output.fault = "FINISH_MARKER";
+            return output;
+        }
+        if (elapsed < LINE_STRAIGHT_BRIDGE_MAX_US &&
+            (black || probeTravelMm_ < LINE_STRAIGHT_BRIDGE_MM)) {
+            base_ = std::min(settings.speed, LINE_FINISH_BOX_PARK_PWM);
+            output.state = FollowState::Tracking;
+            output.base = base_;
+            return drive(output, 0, 0, nowUs, settings);
+        }
+        straightProbe_ = StraightProbe::None;
     }
 
     if (digital && !invertedZoneActive_) {

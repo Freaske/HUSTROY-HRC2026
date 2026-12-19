@@ -12,7 +12,7 @@
 #include "sensors.h"
 
 
-constexpr char FIRMWARE_ID[] = "line-follow-v5-hrc2026-c18";
+constexpr char FIRMWARE_ID[] = "line-follow-v5-hrc2026-c19";
 constexpr uint8_t STATUS_LED_PIN = 2;
 // GPIO2: ON 100ms, OFF 100ms, ON 100ms, OFF 700ms. No delay().
 constexpr unsigned long STATUS_LED_PULSE_MS = 100;
@@ -106,6 +106,11 @@ constexpr unsigned LINE_PRIMARY_SEARCH_US = 380000;
 constexpr unsigned LINE_DO_EDGE_SEARCH_US = 750000;
 constexpr unsigned LINE_DO_GAP_BRIDGE_US = 75000;
 constexpr unsigned LINE_DO_CENTER_GAP_BRIDGE_US = 45000;
+// Only bridge after sustained narrow-line tracking. Distance is estimated from PWM.
+constexpr unsigned LINE_STABLE_APPROACH_US = 200000;
+constexpr unsigned LINE_STRAIGHT_BRIDGE_MAX_US = 220000;
+constexpr float LINE_STRAIGHT_BRIDGE_MM = 115.0f;
+constexpr float LINE_DARK_FINISH_MM = 125.0f;
 constexpr unsigned LINE_MAP_BRIDGE_US = 75000; // Maximum continuous map guidance after leaving START.
 constexpr unsigned LINE_REACQUIRE_SAMPLES = 3;
 constexpr int LINE_SEARCH_PWM_LIMIT = 215;

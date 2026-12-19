@@ -253,7 +253,13 @@ Track makeTrack(const std::string& id) {
 
         return {hrc::competitionWidthMm, hrc::competitionHeightMm, {startCenter, startAngle},
                 std::move(paths), {}, std::move(boxes),
-                {{{finishCx, finishBoxTop - 20.0}, pi / 2.0}},
+                {{daoMid, daoAngle}, {hexEntry, 0}, {{hexEntry.x + hexW, hexY}, 0},
+                 {{hexEntry.x + 2 * hexW, hexY}, 0}, {hexExit, 0},
+                 {gearTop, 0}, {{gearCenter.x, gearCenter.y + rGearOuter}, pi},
+                 {matExit, diagHeading}, {{1780, hustTop}, pi},
+                 {{1320, hustMid - 100}, pi / 2}, {{1608, hustMid + 100}, pi / 2},
+                 {{840, hustMid}, -pi / 2}, {{hRightX, hustMid - 100}, pi / 2},
+                 {{finishCx, 2250}, pi / 2}, {{finishCx, finishBoxTop - 20.0}, pi / 2}},
                 std::move(invertedZones), std::move(orderedStops)};
     }
     if (id == "hexagon") {
@@ -283,13 +289,17 @@ Track makeTrack(const std::string& id) {
                 {}, {}, {{vertex + forward(exitAngle) * 305, exitAngle}}, {}, {}};
     }
     if (id == "cross") {
-        return {1320, 620, {{155, 310}}, {{{95, 310}, {1220, 310}}, {{715, 100}, {715, 510}}}, {}, {}, {}, {}, {}};
+        return {1320, 620, {{155, 310}}, {{{95, 310}, {1220, 310}}, {{715, 100}, {715, 510}}}, {}, {}, {{{1155, 310}, 0}}, {}, {}};
     }
     if (id == "gap") {
-        return {1320, 620, {{155, 310}}, {{{95, 310}, {655, 310}}, {{755, 310}, {1220, 310}}}, {}, {}, {}, {}, {}};
+        // The distance test and canvas both use round caps. Leave 100 mm
+        // of white between their edges, not between the segment endpoints.
+        return {1320, 620, {{155, 310}}, {{{95, 310}, {655 - lineWidth / 2, 310}},
+                                         {{755 + lineWidth / 2, 310}, {1220, 310}}},
+                {}, {}, {{{1155, 310}, 0}}, {}, {}};
     }
     if (id == "finish") {
-        return {1320, 620, {{155, 310}}, {{{95, 310}, {820, 310}}}, {{820, 160, 400, 300}}, {}, {}, {}, {}};
+        return {1320, 620, {{155, 310}}, {{{95, 310}, {820, 310}}}, {{820, 160, 400, 300}}, {}, {{{820, 310}, 0}}, {}, {}};
     }
     return {1320, 620, {{155, 310}}, {{{95, 310}, {1230, 310}}}, {}, {}, {{{1155, 310}, 0}}, {}, {}};
 }
@@ -517,6 +527,7 @@ int main(int argc, char** argv) {
     std::cout << "{\"track\":";
     writeTrack(track);
     double distance = 0;
+    std::size_t nextCheckpoint = 0;
     bool reached = false;
     // Optional first-order wheel response for sensitivity tests, not measured RPM.
     const int lagMs = argc == 9 ? std::atoi(argv[8]) : 0;
@@ -535,10 +546,10 @@ int main(int argc, char** argv) {
         sampleSensors(pose, track);
         clockMs += (LINE_PERIOD_US / 1000);
         loop();
-        if (modesStatus().running && !track.checkpoints.empty() &&
-            crossedCheckpoint(previous, pose.center, track.checkpoints.back())) {
-            reached = true;
-            if (track.boxes.empty()) sendCommand("STOP");
+        if (modesStatus().running && nextCheckpoint < track.checkpoints.size() &&
+            crossedCheckpoint(previous, pose.center, track.checkpoints[nextCheckpoint])) {
+            reached = ++nextCheckpoint == track.checkpoints.size();
+            if (reached && track.boxes.empty() && track.darkZones.empty()) sendCommand("STOP");
         }
         std::cout << ',';
         writeFrame(pose, clockMs - startedAt, distance, velLeftMmS, velRightMmS);
@@ -561,5 +572,13 @@ int main(int argc, char** argv) {
         std::cout << ',';
         writeFrame(pose, clockMs - startedAt, distance, velLeftMmS, velRightMmS);
     }
-    std::cout << "],\"checkpointReached\":" << reached << "}\n";
+    // Crossing the entrance alone cannot pass a parking test.
+    const auto parked = [&](const auto& zone, const char* reason) {
+        return std::string(modesStatus().stopReason) == reason &&
+               pose.center.x >= zone.x && pose.center.x <= zone.x + zone.width &&
+               pose.center.y >= zone.y && pose.center.y <= zone.y + zone.height;
+    };
+    if (!track.darkZones.empty()) reached = reached && parked(track.darkZones.back(), "FINISH_MARKER");
+    if (!track.boxes.empty()) reached = reached && parked(track.boxes.back(), "FINISH_BOX");
+    std::cout << "],\"checkpointsPassed\":" << nextCheckpoint << ",\"checkpointReached\":" << reached << "}\n";
 }
