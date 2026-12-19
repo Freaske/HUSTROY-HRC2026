@@ -4,6 +4,7 @@
 #include <cmath>
 #include <cstdlib>
 #include <iostream>
+#include <random>
 #include <sstream>
 #include <string>
 #include <vector>
@@ -19,7 +20,12 @@ void loop();
 
 namespace {
 constexpr double pi = 3.141592653589793;
-constexpr double lineWidth = 18;
+double lineWidth = 18;
+std::mt19937 randomBits;
+double flipRate = 0;
+double uniform(double low, double high) {
+    return low + (high - low) * (randomBits() / 4294967296.0);
+}
 constexpr double boxBorderWidth = 3.5; // 0.35 cm START/FINISH box border on HRC2026 CAD.
 constexpr double wheelTrack = hrc::wheelTrackMm;
 constexpr double sensorAhead = hrc::sensorAheadMm;
@@ -311,6 +317,30 @@ double distanceSquared(Point point, Point start, Point end) {
     return dot(offset, offset);
 }
 
+// Cache nearby segments for many full laps. Each process runs one fixed track.
+struct SegmentGrid {
+    static constexpr int cell = 80, cols = 52, rows = 40;
+    using Segment = std::pair<Point, Point>;
+    std::vector<Segment> cells[rows][cols];
+    explicit SegmentGrid(const Track& track) {
+        for (const auto& path : track.paths) for (std::size_t i = 1; i < path.size(); ++i) {
+            const Point a = path[i-1], b = path[i];
+            const double r = lineWidth / 2;
+            for (int y = std::max(0, int((std::min(a.y,b.y)-r)/cell));
+                 y < rows && y*cell <= std::max(a.y,b.y)+r; ++y)
+                for (int x = std::max(0, int((std::min(a.x,b.x)-r)/cell));
+                     x < cols && x*cell <= std::max(a.x,b.x)+r; ++x)
+                    cells[y][x].emplace_back(a,b);
+        }
+    }
+    bool dark(Point p) const {
+        if (p.x < 0 || p.y < 0 || p.x >= cols*cell || p.y >= rows*cell) return false;
+        for (const auto& seg : cells[int(p.y/cell)][int(p.x/cell)])
+            if (distanceSquared(p, seg.first, seg.second) <= lineWidth*lineWidth/4) return true;
+        return false;
+    }
+};
+
 bool isDark(Point point, const Track& track) {
     for (const auto& inv : track.invertedZones) {
         const Point d = point - Point{inv.cx, inv.cy};
@@ -345,12 +375,8 @@ bool isDark(Point point, const Track& track) {
             return false;
         }
     }
-    for (const auto& path : track.paths) {
-        for (std::size_t i = 1; i < path.size(); ++i) {
-            if (distanceSquared(point, path[i - 1], path[i]) <= lineWidth * lineWidth / 4) return true;
-        }
-    }
-    return false;
+    static const SegmentGrid grid(track);
+    return grid.dark(point);
 }
 
 void sampleSensors(const Pose& pose, const Track& track) {
@@ -358,6 +384,7 @@ void sampleSensors(const Pose& pose, const Track& track) {
     const Point right = forward(pose.angle + pi / 2);
     for (std::size_t i = 0; i < sensorInputs.size(); ++i) {
         sensorInputs[i] = isDark(center + right * (static_cast<int>(i) - 2) * sensorSpacing, track);
+        if (flipRate && uniform(0, 1) < flipRate) sensorInputs[i] = !sensorInputs[i];
     }
 }
 
@@ -487,7 +514,8 @@ int gpio_set_level(gpio_num_t pin, unsigned int level) {
 }
 
 int main(int argc, char** argv) {
-    if (argc != 1 && argc != 5 && argc != 8 && argc != 9) return 2;
+    const bool trial = argc == 3 && std::string(argv[1]) == "--trial";
+    if (!trial && argc != 1 && argc != 5 && argc != 8 && argc != 9) return 2;
     std::cout << std::fixed;
     std::cout.precision(6);
     if (argc == 1) {
@@ -499,8 +527,21 @@ int main(int argc, char** argv) {
         return 0;
     }
 
-    const Track track = makeTrack(argv[1]);
+    const unsigned seed = trial ? std::stoul(argv[2]) : 0;
+    randomBits.seed(seed);
+    const double mismatch = trial ? uniform(-0.15, 0.15) : 0;
+    const double lagMs = trial ? uniform(10, 80) : (argc == 9 ? std::atoi(argv[8]) : 0);
+    const double loss = trial ? uniform(0, 0.30) : 0;
+    const double offset = trial ? uniform(-15, 15) : 0;
+    const double heading = trial ? uniform(-10, 10) : 0;
+    if (trial) {
+        flipRate = uniform(0, 0.05);
+        lineWidth = uniform(16, 22);
+    }
+    const Track track = makeTrack(trial ? "hrc2026" : argv[1]);
     Pose pose = track.start;
+    pose.center = pose.center + forward(pose.angle + pi/2) * offset;
+    pose.angle += heading * pi / 180;
     setup();
     sendCommand("MODE LINE_FOLLOW");
     if (argc >= 8) {
@@ -510,36 +551,34 @@ int main(int argc, char** argv) {
         sendCommand(std::string("SPD=") + argv[5]);
         sendCommand(std::string("PIVOT=") + argv[6]);
         sendCommand(std::string("BUMP=") + argv[7]);
-    } else {
+    } else if (!trial) {
         sendCommand(std::string("KP=") + argv[2]);
         sendCommand(std::string("KD=") + argv[3]);
         sendCommand(std::string("SPD=") + argv[4]);
     }
     sendCommand("ARM");
-    sampleSensors(pose, track);
     for (unsigned int i = 0; i < LINE_START_VALID_SAMPLES; ++i) {
+        sampleSensors(pose, track);
         clockMs += (LINE_PERIOD_US / 1000);
         loop();
     }
     sendCommand("GO");
     const unsigned long startedAt = clockMs;
 
-    std::cout << "{\"track\":";
-    writeTrack(track);
+    if (!trial) { std::cout << "{\"track\":"; writeTrack(track); }
     double distance = 0;
     std::size_t nextCheckpoint = 0;
     bool reached = false;
     // Optional first-order wheel response for sensitivity tests, not measured RPM.
-    const int lagMs = argc == 9 ? std::atoi(argv[8]) : 0;
+
     const double response = lagMs > 0 ? 1.0 - std::exp(-0.001 * LINE_PERIOD_US / lagMs) : 1.0;
     double velLeftMmS = 0.0;
     double velRightMmS = 0.0;
-    std::cout << ",\"frames\":[";
-    writeFrame(pose, 0, distance);
+    if (!trial) { std::cout << ",\"frames\":["; writeFrame(pose, 0, distance); }
     while (modesStatus().running) {
         const Point previous = pose.center;
-        velLeftMmS += response * (modesStatus().leftCommand * speedPerPwm - velLeftMmS);
-        velRightMmS += response * (modesStatus().rightCommand * speedPerPwm - velRightMmS);
+        velLeftMmS += response * (modesStatus().leftCommand * speedPerPwm * (1-loss) * (1+mismatch/2) - velLeftMmS);
+        velRightMmS += response * (modesStatus().rightCommand * speedPerPwm * (1-loss) * (1-mismatch/2) - velRightMmS);
         advancePoseWheels(pose, velLeftMmS, velRightMmS);
         const Point movement = pose.center - previous;
         distance += std::hypot(movement.x, movement.y);
@@ -551,9 +590,9 @@ int main(int argc, char** argv) {
             reached = ++nextCheckpoint == track.checkpoints.size();
             if (reached && track.boxes.empty() && track.darkZones.empty()) sendCommand("STOP");
         }
-        std::cout << ',';
-        writeFrame(pose, clockMs - startedAt, distance, velLeftMmS, velRightMmS);
+        if (!trial) { std::cout << ','; writeFrame(pose, clockMs - startedAt, distance, velLeftMmS, velRightMmS); }
     }
+    const auto stopMs = clockMs - startedAt;
     // Step through TB6612FNG Short Brake window (~250 ms) with rapid dynamic braking deceleration.
     const double brakeDecelMmS2 = 8000.0;
     const double dt = (LINE_PERIOD_US / 1000) / 1000.0;
@@ -569,8 +608,7 @@ int main(int argc, char** argv) {
         clockMs += (LINE_PERIOD_US / 1000);
         brakeElapsedMs += (LINE_PERIOD_US / 1000);
         loop();
-        std::cout << ',';
-        writeFrame(pose, clockMs - startedAt, distance, velLeftMmS, velRightMmS);
+        if (!trial) { std::cout << ','; writeFrame(pose, clockMs - startedAt, distance, velLeftMmS, velRightMmS); }
     }
     // Crossing the entrance alone cannot pass a parking test.
     const auto parked = [&](const auto& zone, const char* reason) {
@@ -580,5 +618,12 @@ int main(int argc, char** argv) {
     };
     if (!track.darkZones.empty()) reached = reached && parked(track.darkZones.back(), "FINISH_MARKER");
     if (!track.boxes.empty()) reached = reached && parked(track.boxes.back(), "FINISH_BOX");
+    if (trial) {
+        std::cout << seed << ',' << mismatch << ',' << lagMs << ',' << loss << ',' << offset << ','
+                  << heading << ',' << flipRate << ',' << lineWidth << ',' << nextCheckpoint << ','
+                  << reached << ',' << stopMs << ',' << (stopMs ? modesStatus().stopReason : "NO_START")
+                  << ',' << pose.center.x << ',' << pose.center.y << '\n';
+        return 0;
+    }
     std::cout << "],\"checkpointsPassed\":" << nextCheckpoint << ",\"checkpointReached\":" << reached << "}\n";
 }

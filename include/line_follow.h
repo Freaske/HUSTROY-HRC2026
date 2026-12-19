@@ -152,6 +152,14 @@ private:
     StraightProbe straightProbe_ = StraightProbe::None;
     float probeTravelMm_ = 0;
     unsigned probeStartedAt_ = 0;
+    float dashPosition_ = 0;
+    unsigned crossingUs_ = 0;
+    unsigned dashCount_ = 0;
+    unsigned lastDashAt_ = 0;
+    bool pastDashes_ = false;
+    unsigned lastBarUs_ = 0;
+    bool onBar_ = false;
+    unsigned bars_ = 0;
     unsigned noEdgeUs_ = 0;
     bool finishBoxProbing_ = false;
     unsigned finishBoxStartedAt_ = 0;

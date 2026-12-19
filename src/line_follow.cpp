@@ -306,6 +306,14 @@ void LineFollower::updateCourseStage(const LineObservation& line, const FollowOu
 
 FollowOutput LineFollower::drive(FollowOutput output, float steering, int reverseLimit,
                                  unsigned nowUs, const TuningParameters& settings) {
+    // The dashed arc bends right. Limit steering so a radial STOP spoke
+    // cannot request reverse. Search and recovery keep their normal limits.
+    if (dashCount_ >= 2 && nowUs - lastDashAt_ < 240000u &&
+        output.state == FollowState::Tracking) {
+        output.base = std::min(settings.speed, 115);
+        steering = std::clamp(static_cast<int>(dashPosition_ * 20) + 10, -24, 36);
+        reverseLimit = 0;
+    }
     // Lower common forward demand first as steering uses the available positive headroom.
     const float ceiling = wheelCeiling(settings);
     const int maxCeilingPwm = std::min(MAX_SPEED, static_cast<int>(std::lround(ceiling)));
@@ -421,6 +429,19 @@ FollowOutput LineFollower::update(const LineObservation& line, const TuningParam
             ++routeSegment_;
         }
     }
+    // Repeated short blanks identify the dashed arc. Count each gap once.
+    if (launchedFromBox_ && runTimeUs_ > 6000000u && !pastDashes_) {
+        if (dashCount_ && nowUs - lastDashAt_ > 350000u) {
+            pastDashes_ = dashCount_ >= 5;
+            dashCount_ = 0;
+        }
+        if (line.reading == LineReading::Missing && !interrupted_ && !gapBridging_ &&
+            (!dashCount_ || nowUs - lastDashAt_ > 45000u)) {
+            ++dashCount_;
+            lastDashAt_ = nowUs;
+        }
+    }
+    dashPosition_ = INVERT_PID_ERROR ? -line.position : line.position;
     const auto out = control(line, settings, nowUs, dtUs);
     routeSpeedMmS_ = (out.left + out.right) * 0.5f * hrc::mmPerSecondPerPwm;
     routeTurnMmS_ = (out.left - out.right) * 0.5f * hrc::mmPerSecondPerPwm;
@@ -471,11 +492,19 @@ FollowOutput LineFollower::control(const LineObservation& rawLine, const TuningP
             const float maxRise = (base_ < 1.0f) ? 900.0f * dt : 1200.0f * dt;
             base_ = std::clamp(target, std::max(0.0f, base_ - 3000.0f * dt), base_ + maxRise);
             output.base = base_;
-            const float launchTrim = base_ < 20.0f ? 0.0f :
-                                     std::clamp(static_cast<float>(settings.trim), -base_ * 0.25f, base_ * 0.25f);
+            // If the outgoing stripe is outside the array, sweep right
+            // then left within the existing one-second launch deadline.
+            if (startLaunchUs_ >= 300000u) {
+                const bool right = startLaunchUs_ < 390000u;
+                if (!right) motorSigns_[0] = 0;
+                output.left = right ? wheelDuty(std::min(100, settings.speed), 0, nowUs, settings) : LINE_LEFT_INNER_PWM;
+                output.right = wheelDuty(right ? -std::min(90, settings.speed) : std::min(125, settings.speed), 1, nowUs, settings);
+                output.base = base_ = 0;
+                return output;
+            }
             const float bound = steeringLimit(wheelCeiling(settings), 0);
             pid_.configure({settings.kp, 0.0f, settings.kd, PID_INTEGRAL_LIMIT, bound});
-            const auto pid = pid_.updateWithRate(0.0f, 0.0f, dt, launchTrim);
+            const auto pid = pid_.updateWithRate(0.0f, 0.0f, dt, 0.0f);
             if (!pid.valid) { output.fault = "PID_INVALID"; return output; }
             output.p = pid.p;
             output.i = pid.i;
@@ -522,6 +551,17 @@ FollowOutput LineFollower::control(const LineObservation& rawLine, const TuningP
     if (finishApproachLatched_ && (nowUs - finishApproachLatchAt_ > LINE_FINISH_APPROACH_LATCH_US)) {
         finishApproachLatched_ = false;
     }
+    if (finishBoxProbing_ && launchedFromBox_ && bars_ >= 3 && finishBoxTravelMm_ >= 65.0f) {
+        // A single stray eye deep inside the confirmed white box should not
+        // restart the parking odometry.
+        finishBoxTravelMm_ += std::max(0.0f, routeSpeedMmS_) * dt;
+        if (finishBoxTravelMm_ >= LINE_FINISH_BOX_TARGET_MM ||
+            nowUs - finishBoxStartedAt_ >= LINE_FINISH_BOX_BLANK_US || rawLine.blackCount >= 3) {
+            output.fault = "FINISH_BOX";
+            return output;
+        }
+        return driveFinishStraight(output, false);
+    }
     if (finishBoxProbing_ && rawLine.reading != LineReading::Missing) {
         if (rawLine.blackCount >= 3 && nowUs - finishBoxStartedAt_ >= 220000u) {
             base_ = 0;
@@ -545,7 +585,10 @@ FollowOutput LineFollower::control(const LineObservation& rawLine, const TuningP
         }
         if (!invertedZoneActive_) {
             const bool recentTwoCluster = hasTwoCluster_ && (nowUs - lastTwoClusterAt_ <= 40000u);
-            if (line.blackCount == 4 && line.black[0] && line.black[4] && !recentTwoCluster && (launchedFromBox_ || !branchCommitActive_)) {
+            const bool wideWhite = launchedFromBox_ && runTimeUs_ > 800000u && runTimeUs_ < 3500000u &&
+                                   line.blackCount == 3 && isInvertedWhiteLinePattern(line.black);
+            if ((line.blackCount == 4 || wideWhite) && line.black[0] && line.black[4] &&
+                !recentTwoCluster && (launchedFromBox_ || !branchCommitActive_)) {
                 invertedZoneActive_ = true;
                 invertedBlankUs_ = 0;
             }
@@ -609,18 +652,42 @@ FollowOutput LineFollower::control(const LineObservation& rawLine, const TuningP
         return result;
     };
 
-    const bool inFinishApproach = digital && !interrupted_ && finishApproachArmed_ &&
+    // Three distinct transverse bars precede the white finish box.
+    const bool fullBar = line.blackCount == SENSOR_COUNT;
+    if (launchedFromBox_ && runTimeUs_ >= 12000000u && fullBar && !onBar_ &&
+        (!bars_ || nowUs - lastBarUs_ > 75000u)) {
+        bars_ = bars_ && nowUs - lastBarUs_ <= 320000u ? std::min(3u, bars_ + 1) : 1;
+        lastBarUs_ = nowUs;
+    }
+    onBar_ = fullBar;
+    const bool barApproach = bars_ >= 3 && nowUs - lastBarUs_ <= 1100000u;
+    const bool clearApproach = !pastDashes_ || noEdgeUs_ > 650000u;
+    const bool inFinishApproach = barApproach ||
+                                  (clearApproach && digital && !interrupted_ && finishApproachArmed_ &&
                                   ((nowUs - finishApproachAt_ <= LINE_FINISH_APPROACH_HOLD_US) ||
-                                   (finishApproachLatched_ && (nowUs - finishApproachLatchAt_ <= LINE_FINISH_APPROACH_LATCH_US)));
+                                   (finishApproachLatched_ && (nowUs - finishApproachLatchAt_ <= LINE_FINISH_APPROACH_LATCH_US))));
     const bool inStartExitBorder = digital && !interrupted_ && launchedFromBox_ &&
                                    runTimeUs_ < 250000u;
-    const bool allowFinishBorder = inFinishApproach && speedBumpBars_ <= LINE_SPEED_BUMP_MAX_BARS &&
-                                   (!launchedFromBox_ || speedBumpBars_ >= 1 || line.blackCount == SENSOR_COUNT);
+    const bool crossingBar = pastDashes_ && bars_ && nowUs - lastBarUs_ < 65000u;
+    const bool allowFinishBorder = barApproach || crossingBar ||
+                                   (inFinishApproach && speedBumpBars_ <= LINE_SPEED_BUMP_MAX_BARS &&
+                                   (!launchedFromBox_ || speedBumpBars_ >= 1 || line.blackCount == SENSOR_COUNT));
     const bool holdThinBorder = (inStartExitBorder || allowFinishBorder) &&
                                 finishBorderUs_ < LINE_FINISH_BORDER_HOLD_US;
     const bool borderPattern = line.reading == LineReading::Ambiguous || line.sharpCorner || line.blackCount >= 3 ||
                                (inFinishApproach && !inStartExitBorder &&
                                 (speedBumpBars_ >= 1 || finishBorderUs_ > 0) && line.outer);
+    // The crossing after the dashed arc is straight. Bound the blind time
+    // even if the whole sensor bank stays dark.
+    const bool crossing = pastDashes_ && nowUs - lastDashAt_ < 1050000u && !interrupted_ &&
+                          (line.blackCount >= 3 || line.clusterCount > 1);
+    crossingUs_ = crossing ? std::min(crossingUs_ + dtUs, 1000000u) : 0;
+    if (crossing && crossingUs_ <= LINE_AMBIGUITY_LIMIT_US) {
+        output.base = base_ = std::min(120, settings.speed);
+        derivativeReady_ = false;
+        pid_.reset();
+        return drive(output, 0, 0, nowUs, settings);
+    }
     // Only a sustained, near-centered stripe permits straight travel without
     // steering feedback. A corner, fork or recovery must earn it again.
     // A slightly oblique transverse edge can light one side a tick early.
@@ -711,8 +778,8 @@ FollowOutput LineFollower::control(const LineObservation& rawLine, const TuningP
                                                  ? (line.black[0] && !line.black[2] && !line.black[3] && !line.black[4])
                                                  : (line.black[4] && !line.black[0] && !line.black[1] && !line.black[2]));
             if (line.reading == LineReading::Missing && withinCornerWindow) {
-                const bool recentCurvedGap = curvedGapActive_ ||
-                                             (hasCurvedGap_ && (nowUs - lastCurvedGapAt_ <= LINE_CURVE_GAP_RECENT_US));
+                const bool recentCurvedGap = !pastDashes_ && (curvedGapActive_ ||
+                                             (hasCurvedGap_ && (nowUs - lastCurvedGapAt_ <= LINE_CURVE_GAP_RECENT_US)));
                 if (pendingBranchDir_ > 0 && recentCurvedGap) {
                     ignoredBranchDir_ = pendingBranchDir_;
                     ignoredBranchAt_ = nowUs;
@@ -733,8 +800,8 @@ FollowOutput LineFollower::control(const LineObservation& rawLine, const TuningP
                     pendingCenterClearUs_ = 0;
                 }
             } else if (withinCornerWindow && (outerEdgeOnly || outerTwoLostCenter)) {
-                const bool recentCurvedGap = curvedGapActive_ ||
-                                             (hasCurvedGap_ && (nowUs - lastCurvedGapAt_ <= LINE_CURVE_GAP_RECENT_US));
+                const bool recentCurvedGap = !pastDashes_ && (curvedGapActive_ ||
+                                             (hasCurvedGap_ && (nowUs - lastCurvedGapAt_ <= LINE_CURVE_GAP_RECENT_US)));
                 if (pendingBranchDir_ > 0 && recentCurvedGap) {
                     ignoredBranchDir_ = pendingBranchDir_;
                     ignoredBranchAt_ = nowUs;
@@ -949,11 +1016,11 @@ FollowOutput LineFollower::control(const LineObservation& rawLine, const TuningP
                 return finishStep(drive(output, pid.output, reverse, nowUs, settings), false);
             }
         }
-        const bool finishApproachReady = inFinishApproach && !lastOuter_ &&
-                                         (!launchedFromBox_ || speedBumpBars_ >= 1 || noEdgeUs_ >= LINE_FINISH_BOX_APPROACH_US);
+        const bool finishApproachReady = barApproach || (inFinishApproach && !lastOuter_ &&
+                                         (!launchedFromBox_ || speedBumpBars_ >= 1 || noEdgeUs_ >= LINE_FINISH_BOX_APPROACH_US));
         const bool finishBoxEligible = line.reading == LineReading::Missing && digital && !interrupted_ &&
                                        (finishApproachReady ||
-                                        (courseStage_ == 3 && hasValidHistory_ && !lastOuter_ &&
+                                        (!pastDashes_ && courseStage_ == 3 && hasValidHistory_ && !lastOuter_ &&
                                          std::abs(lastError_) <= 1.05f &&
                                          runTimeUs_ >= LINE_FINISH_BOX_MIN_RUN_US &&
                                          effectiveTravel_ >= LINE_FINISH_BOX_MIN_TRAVEL &&
@@ -986,7 +1053,7 @@ FollowOutput LineFollower::control(const LineObservation& rawLine, const TuningP
         finishBoxTravelMm_ = 0.0f;
         // Curved "Mat line" open-loop curvature hold takes precedence over legacy hrc::route bridging.
         if (line.reading == LineReading::Missing && digital && !interrupted_ &&
-            hasValidHistory_ && launchedFromBox_ && curvedGapEligible_ && !lastSharpCorner_ &&
+            hasValidHistory_ && launchedFromBox_ && !pastDashes_ && curvedGapEligible_ && !lastSharpCorner_ &&
             (!lastOuter_ || curveLevel_ >= 0.35f)) {
             if (!gapBridging_) {
                 gapBridging_ = true;
@@ -1352,6 +1419,7 @@ FollowOutput LineFollower::control(const LineObservation& rawLine, const TuningP
             }
         }
     }
+    if (pastDashes_) target = std::min(target, 130.0f);
     if (output.state == FollowState::Recover) {
         target = std::min(target, std::min(settings.speed * 0.64f, 108.0f));
     }
