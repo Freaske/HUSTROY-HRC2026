@@ -34,6 +34,8 @@ SIM_CONFIG = {
     # The 2D model has no motor dead band, so no dead-band compensation either.
     "LINE_FF_START": "{{0,0,0,0}}",
     "LINE_FF_SUSTAIN": "{{0,0,0,0}}",
+    "LEFT_MOTOR_SPEED_SCALE": "1.00f",
+    "RIGHT_MOTOR_SPEED_SCALE": "1.00f",
     "MODE_BUTTON_ENABLED": "false",
     "RESERVED_ULTRASONIC_TRIG_PIN": "-1",
     "RESERVED_ULTRASONIC_ECHO_PIN": "-1",

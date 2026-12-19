@@ -46,6 +46,9 @@ constexpr int MOTOR_STBY_PIN = BOARD_S3 ? 18 : 23;
 constexpr bool LEFT_MOTOR_IS_CHANNEL_A = false;
 constexpr bool INVERT_LEFT_MOTOR = false;
 constexpr bool INVERT_RIGHT_MOTOR = false;
+// Hệ số bù tốc độ từng bánh (1.00f = giữ nguyên; 1.80f = tăng +80% bánh trái, kẹp ±MAX_SPEED).
+constexpr float LEFT_MOTOR_SPEED_SCALE = 1.80f;
+constexpr float RIGHT_MOTOR_SPEED_SCALE = 1.00f;
 
 constexpr uint8_t MOTOR_PWM_BITS = 8;
 constexpr int MOTOR_PWM_MAX = (1 << MOTOR_PWM_BITS) - 1;
@@ -69,6 +72,9 @@ static_assert(RIGHT_LINE_TEST_MAX_RUN_MS > 0 && RIGHT_LINE_TEST_MAX_RUN_MS <= 10
               "Right line test timeout must be 1..10000 ms");
 static_assert(MOTOR_PWM_FREQUENCY_HZ > 0 && MOTOR_PWM_FREQUENCY_HZ <= 100000,
               "TB6612 PWM must be at most 100 kHz");
+static_assert(LEFT_MOTOR_SPEED_SCALE > 0.0f && LEFT_MOTOR_SPEED_SCALE <= 3.0f &&
+              RIGHT_MOTOR_SPEED_SCALE > 0.0f && RIGHT_MOTOR_SPEED_SCALE <= 3.0f,
+              "Motor speed scales must be in (0.0, 3.0]");
 
 // TCRT5000 modules powered at 3V3. DO is LOW on white and HIGH on the line.
 // Physical left-to-right input order on Goouuu-ESP32-S3 (all ADC1-safe): GPIO4, 5, 6, 7, 8.
