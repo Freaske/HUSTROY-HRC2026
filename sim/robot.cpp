@@ -136,16 +136,22 @@ Track makeTrack(const std::string& id) {
         lowerLoop.push_back(hexEntry);
         paths.push_back(std::move(lowerLoop));
 
-        // 3. 3 Hexagons (400 mm each, x = 920 .. 2120) traversed left-to-right.
+        // 3. 3 Regular Hexagons (400 mm flat-to-flat pitch, x = 920 .. 2120) matching real CAD:
+        // vertical left wall (-| 90-deg T entry), vertical shared walls (120-deg Y vertices),
+        // and vertical right wall (|- 90-deg T exit).
         const double hexW = hrc::hexagonPitchMm;
-        const double hexHalfH = 60.0;
+        const double hexSide = hexW / std::sqrt(3.0);
+        const double hexHalfWall = hexSide * 0.5;
         for (int h = 0; h < 3; ++h) {
-            const double x0 = hexEntry.x + h * hexW;
-            const double x1 = x0 + 135.0;
-            const double x2 = x0 + hexW - 135.0;
-            const double x3 = x0 + hexW;
-            paths.push_back({{x0, hexY}, {x1, hexY - hexHalfH}, {x2, hexY - hexHalfH}, {x3, hexY}});
-            paths.push_back({{x0, hexY}, {x1, hexY + hexHalfH}, {x2, hexY + hexHalfH}, {x3, hexY}});
+            const double xL = hexEntry.x + h * hexW;
+            const double xM = xL + hexW * 0.5;
+            const double xR = xL + hexW;
+            paths.push_back({{xL, hexY - hexHalfWall}, {xL, hexY + hexHalfWall}});
+            paths.push_back({{xL, hexY - hexHalfWall}, {xM, hexY - hexSide}, {xR, hexY - hexHalfWall}});
+            paths.push_back({{xL, hexY + hexHalfWall}, {xM, hexY + hexSide}, {xR, hexY + hexHalfWall}});
+            if (h == 2) {
+                paths.push_back({{xR, hexY - hexHalfWall}, {xR, hexY + hexHalfWall}});
+            }
         }
         const Point hexExit{hexEntry.x + 3.0 * hexW, hexY};
 

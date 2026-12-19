@@ -25,19 +25,16 @@ static_assert(STATUS_LED_PULSE_MS > 0 &&
 constexpr int MAX_SPEED = 250;
 constexpr int BASE_SPEED = 170; // Tốc độ nền khi bám line (SPD). KP/KD bên dưới chỉnh ở 60.
 
-// Motor profile; startup still STOPPED/DISARMED.
-// Channel A moved from D18/D13/D14 to D25/D26/D27: bench test showed channel A
-// works when driven from D19/D21/D22, but not from D18/D13/D14 (ESP32 pin or
-// jumper fault). Channel A originally moved to D25/D26/D27.
-// Disconnect VM during upload; lift wheels before ARM. Set false for USB-only diagnostics.
+// Motor profile for Goouuu-ESP32-S3 powered by 4x AA batteries; startup still STOPPED/DISARMED.
+// Disconnect motor power (VM) during upload; lift wheels before ARM. Set false for USB-only diagnostics.
 constexpr bool MOTOR_HARDWARE_ENABLED = true;
-constexpr int MOTOR_PWMA_PIN = 25;
-constexpr int MOTOR_AIN1_PIN = 22;
-constexpr int MOTOR_AIN2_PIN = 27;
-constexpr int MOTOR_PWMB_PIN = 19;
-constexpr int MOTOR_BIN1_PIN = 21;
-constexpr int MOTOR_BIN2_PIN = 4;
-constexpr int MOTOR_STBY_PIN = 23;
+constexpr int MOTOR_PWMA_PIN = 15;
+constexpr int MOTOR_AIN1_PIN = 16;
+constexpr int MOTOR_AIN2_PIN = 17;
+constexpr int MOTOR_PWMB_PIN = 11;
+constexpr int MOTOR_BIN1_PIN = 12;
+constexpr int MOTOR_BIN2_PIN = 13;
+constexpr int MOTOR_STBY_PIN = 18;
 
 // Left wheel uses TB6612 channel B (PWMB/BIN1/BIN2).
 // Right wheel uses channel A (PWMA/AIN1/AIN2) with inverted direction.
@@ -69,10 +66,10 @@ static_assert(MOTOR_PWM_FREQUENCY_HZ > 0 && MOTOR_PWM_FREQUENCY_HZ <= 100000,
               "TB6612 PWM must be at most 100 kHz");
 
 // TCRT5000 modules powered at 3V3. DO is LOW on white and HIGH on the line.
-// Physical left-to-right input order: VP(36), D35, D34, D32, D33.
+// Physical left-to-right input order on Goouuu-ESP32-S3 (all ADC1-safe): GPIO4, 5, 6, 7, 8.
 constexpr bool SENSOR_HARDWARE_ENABLED = true;
 constexpr SensorInputMode SENSOR_INPUT_MODE = SensorInputMode::DIGITAL_DO;
-constexpr std::array<int, SENSOR_COUNT> SENSOR_PINS = {{36, 35, 34, 32, 33}};
+constexpr std::array<int, SENSOR_COUNT> SENSOR_PINS = {{4, 5, 6, 7, 8}};
 // Analog fallback thresholds for RIGHT_LINE. DO uses the module comparators.
 constexpr std::array<int, SENSOR_COUNT> SENSOR_ANALOG_THRESHOLDS = {{2326, 2322, 572, 2031, 2343}};
 constexpr uint8_t SENSOR_ADC_BITS = 12;
@@ -92,7 +89,7 @@ constexpr bool INVERT_PID_ERROR = false;
 // 123 line losses); KP=20/KD=1.2 stalled with the line at S5 (outer wheel ~74, inner ~0).
 constexpr float PID_KP = 28.0f;
 constexpr float PID_KI = 1.5f;
-constexpr float PID_KD = 2.6f;
+constexpr float PID_KD = 3.0f;
 constexpr float PID_INTEGRAL_LIMIT = 2.0f; // Error * seconds, up to 6 PWM at the default Ki.
 // Motor dead band (FF=), order L+, L-, R+, R-: minimum duty while a wheel starts (first 60 ms)
 // and while it keeps turning. ASSUMED for N20 on 4xAA, not measured: replace with MOTOR_TEST
@@ -170,13 +167,13 @@ constexpr unsigned long POWER_ON_LAUNCH_DELAY_MS = 1500;
 constexpr bool LINE_USE_BENCH_CALIBRATION = true;
 
 constexpr bool MODE_BUTTON_ENABLED = false;
-constexpr int MODE_BUTTON_PIN = -1; // unassigned (GPIO27 is used by MOTOR_AIN2_PIN)
+constexpr int MODE_BUTTON_PIN = -1; // unassigned
 constexpr unsigned long MODE_BUTTON_DEBOUNCE_MS = 30;
 constexpr bool BOOT_START_BUTTON_ENABLED = true;
 constexpr int BOOT_START_BUTTON_PIN = 0; // Onboard ESP32 BOOT button (GPIO0, active LOW)
 constexpr unsigned long BOOT_START_COUNTDOWN_MS = 1500;
 // Reservations only, never initialized here. The optional test radios use onboard hardware.
-constexpr int RESERVED_ULTRASONIC_TRIG_PIN = -1; // unassigned (GPIO25 is used by MOTOR_PWMA_PIN)
+constexpr int RESERVED_ULTRASONIC_TRIG_PIN = -1; // unassigned
 constexpr int RESERVED_ULTRASONIC_ECHO_PIN = -1; // unassigned
 
 static_assert(SENSOR_ADC_BITS == 12, "Threshold interface uses 12-bit ADC counts");

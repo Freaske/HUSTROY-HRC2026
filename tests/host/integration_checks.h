@@ -1178,6 +1178,239 @@ void runLineV5LogicChecks() {
                     assert(lowBoxOut.fault && std::string(lowBoxOut.fault) == "FINISH_BOX");
                 }
             }
+
+            // G. Regression tests for 90-degree corners and CAD regular hexagons
+            {
+                // 1. Hex 1 -| vertical T-wall (11111 -> 00000) both start-launched and standalone (>250 ms)
+                for (const bool startLaunch : {true, false}) {
+                    LineFollower hexTLf;
+                    if (startLaunch) hexTLf.enableStartLaunch();
+                    unsigned ht = 0;
+                    for (int i = 0; i < 60; ++i) {
+                        ht += LINE_PERIOD_US;
+                        hexTLf.update(centerDigital, cfg, ht, LINE_PERIOD_US);
+                    }
+                    for (int i = 0; i < 3; ++i) {
+                        ht += LINE_PERIOD_US;
+                        const auto barOut = hexTLf.update(digitalSample({1,1,1,1,1}), cfg, ht, LINE_PERIOD_US);
+                        assert(!barOut.fault && barOut.state == FollowState::Tracking);
+                    }
+                    ht += LINE_PERIOD_US;
+                    auto pivotOut = hexTLf.update(blank, cfg, ht, LINE_PERIOD_US);
+                    assert(!pivotOut.fault && pivotOut.state == FollowState::Search);
+                    ht += LINE_PERIOD_US;
+                    pivotOut = hexTLf.update(blank, cfg, ht, LINE_PERIOD_US);
+                    assert(!pivotOut.fault && pivotOut.state == FollowState::Search);
+                    assert((LINE_HEX_PREFER_RIGHT ? rSign : -rSign) * (pivotOut.left - pivotOut.right) > 0);
+                }
+
+                // 2. Hexagon 120-deg Y-split (01110 -> 11111 -> 11011) does NOT falsely enter Dao mau
+                for (const bool startLaunch : {true, false}) {
+                    LineFollower hexYLf;
+                    if (startLaunch) hexYLf.enableStartLaunch();
+                    unsigned ht = 0;
+                    for (int i = 0; i < 60; ++i) {
+                        ht += LINE_PERIOD_US;
+                        hexYLf.update(centerDigital, cfg, ht, LINE_PERIOD_US);
+                    }
+                    for (int i = 0; i < 2; ++i) {
+                        ht += LINE_PERIOD_US;
+                        hexYLf.update(digitalSample({0,1,1,1,0}), cfg, ht, LINE_PERIOD_US);
+                    }
+                    for (int i = 0; i < 2; ++i) {
+                        ht += LINE_PERIOD_US;
+                        hexYLf.update(digitalSample({1,1,1,1,1}), cfg, ht, LINE_PERIOD_US);
+                    }
+                    ht += LINE_PERIOD_US;
+                    const auto splitOut = hexYLf.update(digitalSample({1,1,0,1,1}), cfg, ht, LINE_PERIOD_US);
+                    assert(!splitOut.fault && splitOut.state == FollowState::Tracking);
+                    assert(std::abs(splitOut.error) >= 1.4f);
+                    assert((LINE_HEX_PREFER_RIGHT ? rSign : -rSign) * (splitOut.left - splitOut.right) > 0);
+                }
+
+                // 3. Hex 3 |- exit: trailing 00111 right after Y2 stays in hexMode; |- exit after >= 350 ms exits hexMode so STOP holds straight
+                {
+                    LineFollower exitLf;
+                    exitLf.enableStartLaunch();
+                    unsigned ht = 0;
+                    for (int i = 0; i < 60; ++i) { ht += LINE_PERIOD_US; exitLf.update(centerDigital, cfg, ht, LINE_PERIOD_US); }
+                    // First Y-split
+                    ht += LINE_PERIOD_US; exitLf.update(digitalSample({0,1,1,1,0}), cfg, ht, LINE_PERIOD_US);
+                    ht += LINE_PERIOD_US; exitLf.update(digitalSample({1,1,1,1,1}), cfg, ht, LINE_PERIOD_US);
+                    ht += LINE_PERIOD_US; exitLf.update(digitalSample({1,1,0,1,1}), cfg, ht, LINE_PERIOD_US);
+                    for (int i = 0; i < 60; ++i) { ht += LINE_PERIOD_US; exitLf.update(centerDigital, cfg, ht, LINE_PERIOD_US); }
+                    // Second Y-split (>= 200 ms later -> hexYCount_ == 2), followed immediately by trailing 00111
+                    ht += LINE_PERIOD_US; exitLf.update(digitalSample({0,1,1,1,0}), cfg, ht, LINE_PERIOD_US);
+                    ht += LINE_PERIOD_US; exitLf.update(digitalSample({1,1,1,1,1}), cfg, ht, LINE_PERIOD_US);
+                    ht += LINE_PERIOD_US; exitLf.update(digitalSample({1,1,0,1,1}), cfg, ht, LINE_PERIOD_US);
+                    ht += LINE_PERIOD_US;
+                    const auto trailOut = exitLf.update(digitalSample({0,0,1,1,1}), cfg, ht, LINE_PERIOD_US);
+                    assert(!trailOut.fault && trailOut.state == FollowState::Tracking && trailOut.error != 0.0f);
+                    // Wait >= 350 ms along center (with gentle weave so straightUs_/hexStraightMm_ stays below 320 mm), then hit Hex 3 |- exit
+                    for (int i = 0; i < 75; ++i) {
+                        ht += LINE_PERIOD_US;
+                        exitLf.update(digitalSample((i % 10 < 5) ? std::array<int, SENSOR_COUNT>{0,0,1,0,0}
+                                                               : std::array<int, SENSOR_COUNT>{0,1,1,0,0}),
+                                      cfg, ht, LINE_PERIOD_US);
+                    }
+                    ht += LINE_PERIOD_US;
+                    const auto hexExitOut = exitLf.update(digitalSample({0,0,1,1,1}), cfg, ht, LINE_PERIOD_US);
+                    assert(!hexExitOut.fault && hexExitOut.state == FollowState::Tracking && hexExitOut.error != 0.0f);
+                    assert((LINE_HEX_PREFER_RIGHT ? rSign : -rSign) * (hexExitOut.left - hexExitOut.right) > 0);
+                    for (int i = 0; i < 20; ++i) { ht += LINE_PERIOD_US; exitLf.update(centerDigital, cfg, ht, LINE_PERIOD_US); }
+                    // Subsequent STOP T-branch (00111 -> 00100) must filter straight again now that hexModeActive_ exited
+                    ht += LINE_PERIOD_US;
+                    const auto stopOut = exitLf.update(digitalSample({0,0,1,1,1}), cfg, ht, LINE_PERIOD_US);
+                    assert(!stopOut.fault && stopOut.state == FollowState::Tracking && stopOut.error == 0.0f && stopOut.left == stopOut.right);
+                }
+
+                // 4. Skewed 90-degree corners (11100/00111 -> 11111 -> 00000) preserve branch direction across 11111 bloom
+                for (const int branchDir : {-1, 1}) {
+                    LineFollower skewLf;
+                    skewLf.enableStartLaunch();
+                    unsigned ct = 0;
+                    for (int i = 0; i < 60; ++i) { ct += LINE_PERIOD_US; skewLf.update(centerDigital, cfg, ct, LINE_PERIOD_US); }
+                    const auto leadPat = digitalSample(branchDir > 0 ? std::array<int, SENSOR_COUNT>{0,0,1,1,1}
+                                                                     : std::array<int, SENSOR_COUNT>{1,1,1,0,0});
+                    for (int i = 0; i < 2; ++i) {
+                        ct += LINE_PERIOD_US;
+                        const auto leadOut = skewLf.update(leadPat, cfg, ct, LINE_PERIOD_US);
+                        assert(!leadOut.fault && leadOut.state == FollowState::Tracking);
+                    }
+                    for (int i = 0; i < 2; ++i) {
+                        ct += LINE_PERIOD_US;
+                        const auto bloomOut = skewLf.update(digitalSample({1,1,1,1,1}), cfg, ct, LINE_PERIOD_US);
+                        assert(!bloomOut.fault && bloomOut.state == FollowState::Tracking);
+                    }
+                    ct += LINE_PERIOD_US;
+                    auto turnOut = skewLf.update(blank, cfg, ct, LINE_PERIOD_US);
+                    assert(!turnOut.fault && turnOut.state == FollowState::Search);
+                    ct += LINE_PERIOD_US;
+                    turnOut = skewLf.update(blank, cfg, ct, LINE_PERIOD_US);
+                    assert(!turnOut.fault && turnOut.state == FollowState::Search);
+                    assert((branchDir * rSign) * (turnOut.left - turnOut.right) > 0);
+                }
+
+                // 5. Diagonal reacquisition during settling_ (Search -> Recover -> 00111) steers instead of locking error = 0
+                {
+                    LineFollower recLf;
+                    unsigned rt = 0;
+                    for (int i = 0; i < 20; ++i) { rt += LINE_PERIOD_US; recLf.update(centerDigital, cfg, rt, LINE_PERIOD_US); }
+                    for (int i = 0; i < 2; ++i) { rt += LINE_PERIOD_US; recLf.update(digitalSample({0,0,0,0,1}), cfg, rt, LINE_PERIOD_US); }
+                    for (int i = 0; i < 3; ++i) { rt += LINE_PERIOD_US; recLf.update(blank, cfg, rt, LINE_PERIOD_US); }
+                    FollowOutput reacq;
+                    for (int i = 0; i < 5; ++i) {
+                        rt += LINE_PERIOD_US;
+                        reacq = recLf.update(digitalSample({0,0,0,0,1}), cfg, rt, LINE_PERIOD_US);
+                    }
+                    assert(!reacq.fault && reacq.state == FollowState::Recover);
+                    rt += LINE_PERIOD_US;
+                    const auto diagOut = recLf.update(digitalSample({0,0,1,1,1}), cfg, rt, LINE_PERIOD_US);
+                    assert(!diagOut.fault && diagOut.error != 0.0f);
+                    assert((rSign) * (diagOut.left - diagOut.right) > 0);
+                }
+
+                // 6. Prior skewed 90-deg left corner (< 400 ms before Y-split) must NOT flip single-direction hex preference
+                {
+                    LineFollower dirLockLf;
+                    dirLockLf.enableStartLaunch();
+                    unsigned ht = 0;
+                    for (int i = 0; i < 60; ++i) { ht += LINE_PERIOD_US; dirLockLf.update(centerDigital, cfg, ht, LINE_PERIOD_US); }
+                    // Skewed left 90-deg corner (11100 -> 11111 -> 00000) turns LEFT via pendingBranchDir_
+                    for (int i = 0; i < 2; ++i) { ht += LINE_PERIOD_US; dirLockLf.update(digitalSample({1,1,1,0,0}), cfg, ht, LINE_PERIOD_US); }
+                    for (int i = 0; i < 2; ++i) { ht += LINE_PERIOD_US; dirLockLf.update(digitalSample({1,1,1,1,1}), cfg, ht, LINE_PERIOD_US); }
+                    ht += LINE_PERIOD_US;
+                    dirLockLf.update(blank, cfg, ht, LINE_PERIOD_US);
+                    ht += LINE_PERIOD_US;
+                    const auto leftTurnOut = dirLockLf.update(blank, cfg, ht, LINE_PERIOD_US);
+                    assert(!leftTurnOut.fault && leftTurnOut.state == FollowState::Search);
+                    assert((-rSign) * (leftTurnOut.left - leftTurnOut.right) > 0);
+                    // Brief center reacquire (< 400 ms) then Y-split -> MUST still commit to LINE_HEX_PREFER_RIGHT
+                    for (int i = 0; i < 20; ++i) { ht += LINE_PERIOD_US; dirLockLf.update(centerDigital, cfg, ht, LINE_PERIOD_US); }
+                    for (int i = 0; i < 2; ++i) { ht += LINE_PERIOD_US; dirLockLf.update(digitalSample({0,1,1,1,0}), cfg, ht, LINE_PERIOD_US); }
+                    for (int i = 0; i < 2; ++i) { ht += LINE_PERIOD_US; dirLockLf.update(digitalSample({1,1,1,1,1}), cfg, ht, LINE_PERIOD_US); }
+                    ht += LINE_PERIOD_US;
+                    const auto yOut = dirLockLf.update(digitalSample({1,1,0,1,1}), cfg, ht, LINE_PERIOD_US);
+                    assert(!yOut.fault && yOut.state == FollowState::Tracking);
+                    assert((LINE_HEX_PREFER_RIGHT ? rSign : -rSign) * (yOut.left - yOut.right) > 0);
+                }
+            }
+
+            // H. Finish Box anti-U-turn tests (direct Finish, 4x AA slow delay, bump-bar guard)
+            {
+                // 1. Direct Finish test (no courseStage 0..2 history, slow 1.2s delay > old 800ms latch, optional outer edge flicker)
+                for (const bool startLaunch : {false, true}) {
+                    for (const bool withOuterFlicker : {false, true}) {
+                        LineFollower finLf;
+                        if (startLaunch) finLf.enableStartLaunch();
+                        unsigned ft = 0;
+                        for (int i = 0; i < 60; ++i) { ft += LINE_PERIOD_US; finLf.update(centerDigital, cfg, ft, LINE_PERIOD_US); }
+                        // Cross 3 speed-bump bars (11111 -> 00100)
+                        for (int bar = 0; bar < 3; ++bar) {
+                            for (int i = 0; i < 6; ++i) { ft += LINE_PERIOD_US; finLf.update(digitalSample({1,1,1,1,1}), cfg, ft, LINE_PERIOD_US); }
+                            for (int i = 0; i < 20; ++i) { ft += LINE_PERIOD_US; finLf.update(centerDigital, cfg, ft, LINE_PERIOD_US); }
+                        }
+                        // Simulate slower 4x AA approach (1.2 s after last bar)
+                        for (int i = 0; i < 240; ++i) {
+                            ft += LINE_PERIOD_US;
+                            const auto cOut = finLf.update(centerDigital, cfg, ft, LINE_PERIOD_US);
+                            assert(!cOut.fault && cOut.state == FollowState::Tracking);
+                        }
+                        if (withOuterFlicker) {
+                            ft += LINE_PERIOD_US;
+                            const auto edgeOut = finLf.update(digitalSample({0,0,0,1,0}), cfg, ft, LINE_PERIOD_US);
+                            assert(!edgeOut.fault && edgeOut.state == FollowState::Tracking);
+                        }
+                        // Entering pure white Finish box must NOT enter Search / spin 180 deg
+                        FollowOutput boxOut;
+                        for (unsigned i = 0; i < (LINE_FINISH_BOX_BLANK_US / LINE_PERIOD_US) + 10 && !boxOut.fault; ++i) {
+                            ft += LINE_PERIOD_US;
+                            boxOut = finLf.update(blank, cfg, ft, LINE_PERIOD_US);
+                            if (!boxOut.fault) assert(boxOut.state == FollowState::Tracking);
+                        }
+                        assert(boxOut.fault && std::string(boxOut.fault) == "FINISH_BOX");
+                    }
+                }
+
+                // 2. Single 11111 -> 00100 bar followed by 00000 must NOT falsely trigger FINISH_BOX
+                {
+                    LineFollower singleBarLf;
+                    unsigned ft = 0;
+                    for (int i = 0; i < 60; ++i) { ft += LINE_PERIOD_US; singleBarLf.update(centerDigital, cfg, ft, LINE_PERIOD_US); }
+                    for (int i = 0; i < 4; ++i) { ft += LINE_PERIOD_US; singleBarLf.update(digitalSample({1,1,1,1,1}), cfg, ft, LINE_PERIOD_US); }
+                    for (int i = 0; i < 20; ++i) { ft += LINE_PERIOD_US; singleBarLf.update(centerDigital, cfg, ft, LINE_PERIOD_US); }
+                    bool sawSearch = false;
+                    for (int i = 0; i < 20; ++i) {
+                        ft += LINE_PERIOD_US;
+                        const auto out = singleBarLf.update(blank, cfg, ft, LINE_PERIOD_US);
+                        assert(!out.fault);
+                        if (out.state == FollowState::Search) sawSearch = true;
+                    }
+                    assert(sawSearch);
+                }
+
+                // 3. Dao mau (11111 -> 11011) and Hex 1 -| (11111 -> 00000) must NOT arm Finish
+                {
+                    LineFollower nonBumpLf;
+                    unsigned ft = 0;
+                    for (int i = 0; i < 60; ++i) { ft += LINE_PERIOD_US; nonBumpLf.update(centerDigital, cfg, ft, LINE_PERIOD_US); }
+                    // Dao mau entry (11111 -> 11011 -> exit 00100)
+                    for (int i = 0; i < 3; ++i) { ft += LINE_PERIOD_US; nonBumpLf.update(digitalSample({1,1,1,1,1}), cfg, ft, LINE_PERIOD_US); }
+                    for (int i = 0; i < 6; ++i) { ft += LINE_PERIOD_US; nonBumpLf.update(digitalSample({1,1,0,1,1}), cfg, ft, LINE_PERIOD_US); }
+                    for (int i = 0; i < 20; ++i) { ft += LINE_PERIOD_US; nonBumpLf.update(centerDigital, cfg, ft, LINE_PERIOD_US); }
+                    // Single real cross after Dao mau should still be count 1, NOT count 2
+                    for (int i = 0; i < 4; ++i) { ft += LINE_PERIOD_US; nonBumpLf.update(digitalSample({1,1,1,1,1}), cfg, ft, LINE_PERIOD_US); }
+                    for (int i = 0; i < 10; ++i) { ft += LINE_PERIOD_US; nonBumpLf.update(centerDigital, cfg, ft, LINE_PERIOD_US); }
+                    bool sawSearch = false;
+                    for (int i = 0; i < 20; ++i) {
+                        ft += LINE_PERIOD_US;
+                        const auto out = nonBumpLf.update(blank, cfg, ft, LINE_PERIOD_US);
+                        assert(!out.fault);
+                        if (out.state == FollowState::Search) sawSearch = true;
+                    }
+                    assert(sawSearch);
+                }
+            }
         }
     }
 }

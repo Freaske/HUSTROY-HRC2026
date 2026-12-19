@@ -15,9 +15,16 @@ constexpr unsigned LINE_INVERTED_BLANK_EXIT_US = 30000;
 constexpr unsigned LINE_CURVE_GAP_ARM_US = 80000;
 constexpr unsigned LINE_CURVE_GAP_BRIDGE_US = 110000;
 constexpr unsigned LINE_CURVE_GAP_RECENT_US = 250000;
-constexpr unsigned LINE_FINISH_APPROACH_LATCH_US = 800000;
+constexpr unsigned LINE_FINISH_APPROACH_LATCH_US = 3000000;
 constexpr unsigned LINE_SPEED_BUMP_MAX_BARS = 4;
+constexpr unsigned LINE_BUMP_BAR_MAX_US = 120000;
+constexpr unsigned LINE_BUMP_BAR_PAIR_WINDOW_US = 1500000;
+constexpr unsigned LINE_BUMP_FINISH_HOLD_US = 3500000;
 constexpr float LINE_FINISH_BOX_TARGET_MM = 200.0f;
+constexpr unsigned LINE_ALL_BLACK_T_WINDOW_US = 65000;
+constexpr unsigned LINE_HEX_MODE_HOLD_US = 8000000;
+constexpr float LINE_HEX_STRAIGHT_EXIT_MM = 320.0f;
+constexpr unsigned LINE_HEX_ENABLE_MIN_RUN_US = 250000;
 
 struct LineCalibration {
     std::array<int, SENSOR_COUNT> white;
@@ -165,6 +172,20 @@ private:
     unsigned speedBumpBars_ = 0;
     bool inSpeedBumpBar_ = false;
     unsigned finishBorderUs_ = 0;
+    bool bumpCrossActive_ = false;
+    unsigned bumpCrossStartUs_ = 0;
+    unsigned bumpCount_ = 0;
+    unsigned lastBumpExitUs_ = 0;
+    bool bumpFinishArmed_ = false;
+    unsigned bumpFinishArmedAt_ = 0;
+    bool sawAllBlack_ = false;
+    unsigned allBlackAt_ = 0;
+    bool hexModeActive_ = false;
+    unsigned hexModeAt_ = 0;
+    unsigned hexYCount_ = 0;
+    unsigned lastHexYAt_ = 0;
+    float hexStraightMm_ = 0.0f;
+    bool hexExitTaken_ = false;
     int direction_ = 0;
     int directionCandidate_ = 0;
     std::array<int, 2> motorSigns_{};

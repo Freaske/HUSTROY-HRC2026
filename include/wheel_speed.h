@@ -1,10 +1,9 @@
 #pragma once
 #include <Arduino.h>
 
-// 2 chan GPIO trong tren DOIT ESP32 DEVKIT V1 (khong trung bang chan PCB).
-// Doi lai neu gan encoder vao chan khac; luu y GPIO 34-39 khong co tro keo len trong.
-constexpr uint8_t ENC_LEFT_PIN  = 16;
-constexpr uint8_t ENC_RIGHT_PIN = 17;
+// 2 chan GPIO trong tren Goouuu-ESP32-S3 (khong trung chan motor/cam bien).
+constexpr uint8_t ENC_LEFT_PIN  = 9;
+constexpr uint8_t ENC_RIGHT_PIN = 10;
 
 // Chinh lai theo dong co va banh xe thuc te cua doi (xem docs/encoder.vi.md).
 constexpr float ENC_PULSES_PER_REV  = 20.0f;   // So xung / 1 vong banh xe (PPR)
@@ -26,8 +25,8 @@ inline unsigned long lastSampleAt   = 0;
 inline WheelVelocity current{};
 
 #ifdef ARDUINO_ARCH_ESP32
-inline void IRAM_ATTR onLeftTick()  { leftTicks++; }
-inline void IRAM_ATTR onRightTick() { rightTicks++; }
+static void IRAM_ATTR onLeftTick()  { leftTicks++; }
+static void IRAM_ATTR onRightTick() { rightTicks++; }
 #endif
 } // namespace wheel_speed_detail
 
