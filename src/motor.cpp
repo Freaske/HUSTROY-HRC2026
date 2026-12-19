@@ -7,6 +7,7 @@
 // - Tốc độ là duty có dấu (-MAX_SPEED..MAX_SPEED), không phải vòng/phút.
 // =============================================================================
 #include <Arduino.h>
+#include <cmath>
 #include <esp_arduino_version.h>
 #include <driver/gpio.h>
 #include "motor.h"
@@ -66,6 +67,12 @@ int clampSpeed(int speed) {
     if (speed > MAX_SPEED) return MAX_SPEED;
     if (speed < -MAX_SPEED) return -MAX_SPEED;
     return speed;
+}
+
+int scaleMotorSpeed(int speed, float scale) {
+    speed = clampSpeed(speed);
+    if (speed == 0) return 0;
+    return clampSpeed(static_cast<int>(std::lround(static_cast<float>(speed) * scale)));
 }
 
 // Ghi chiều (IN1/IN2) và duty (PWM) cho MỘT kênh motor. speed > 0: tiến,
@@ -161,7 +168,8 @@ void driveMotors(int leftSpeed, int rightSpeed) {
 
 // Đặt tốc độ bánh trái/phải (duty có dấu), kẹp trong ±MAX_SPEED. Dò line dùng hàm này.
 void setMotorSpeeds(int leftSpeed, int rightSpeed) {
-    driveMotors(clampSpeed(leftSpeed), clampSpeed(rightSpeed));
+    driveMotors(scaleMotorSpeed(leftSpeed, LEFT_MOTOR_SPEED_SCALE),
+                scaleMotorSpeed(rightSpeed, RIGHT_MOTOR_SPEED_SCALE));
 }
 
 void motorRunRightLineTest() {

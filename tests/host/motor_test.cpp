@@ -141,6 +141,17 @@ void expectChannel(int pwm, int in1, int in2, int speed) {
 }
 void expectSpeeds(int left, int right) {
     assert(levels.at(MOTOR_STBY_PIN) == HIGH);
+    auto applyScale = [](int speed, float scale) {
+        if (speed > MAX_SPEED) speed = MAX_SPEED;
+        if (speed < -MAX_SPEED) speed = -MAX_SPEED;
+        if (speed == 0) return 0;
+        const int scaled = static_cast<int>(std::lround(static_cast<float>(speed) * scale));
+        if (scaled > MAX_SPEED) return MAX_SPEED;
+        if (scaled < -MAX_SPEED) return -MAX_SPEED;
+        return scaled;
+    };
+    left = applyScale(left, LEFT_MOTOR_SPEED_SCALE);
+    right = applyScale(right, RIGHT_MOTOR_SPEED_SCALE);
     if (INVERT_LEFT_MOTOR) left = -left;
     if (INVERT_RIGHT_MOTOR) right = -right;
     expectChannel(MOTOR_PWMA_PIN, MOTOR_AIN1_PIN, MOTOR_AIN2_PIN,

@@ -46,6 +46,9 @@ constexpr int MOTOR_STBY_PIN = BOARD_S3 ? 18 : 23;
 constexpr bool LEFT_MOTOR_IS_CHANNEL_A = false;
 constexpr bool INVERT_LEFT_MOTOR = true;
 constexpr bool INVERT_RIGHT_MOTOR = false;
+// Hệ số bù tốc độ từng bánh (1.00f = giữ nguyên; 1.80f = tăng +80% bánh trái, kẹp ±MAX_SPEED).
+constexpr float LEFT_MOTOR_SPEED_SCALE = 1.80f;
+constexpr float RIGHT_MOTOR_SPEED_SCALE = 1.00f;
 
 constexpr uint8_t MOTOR_PWM_BITS = 8;
 constexpr int MOTOR_PWM_MAX = (1 << MOTOR_PWM_BITS) - 1;
@@ -69,6 +72,9 @@ static_assert(RIGHT_LINE_TEST_MAX_RUN_MS > 0 && RIGHT_LINE_TEST_MAX_RUN_MS <= 10
               "Right line test timeout must be 1..10000 ms");
 static_assert(MOTOR_PWM_FREQUENCY_HZ > 0 && MOTOR_PWM_FREQUENCY_HZ <= 100000,
               "TB6612 PWM must be at most 100 kHz");
+static_assert(LEFT_MOTOR_SPEED_SCALE > 0.0f && LEFT_MOTOR_SPEED_SCALE <= 3.0f &&
+              RIGHT_MOTOR_SPEED_SCALE > 0.0f && RIGHT_MOTOR_SPEED_SCALE <= 3.0f,
+              "Motor speed scales must be in (0.0, 3.0]");
 
 // TCRT5000 modules powered at 3V3. DO is LOW on white and HIGH on the line.
 // Physical left-to-right input order on Goouuu-ESP32-S3 (all ADC1-safe): GPIO4, 5, 6, 7, 8.
@@ -81,7 +87,7 @@ constexpr std::array<int, SENSOR_COUNT> SENSOR_PINS = BOARD_S3
 constexpr std::array<int, SENSOR_COUNT> SENSOR_ANALOG_THRESHOLDS = {{2326, 2322, 572, 2031, 2343}};
 // NodeMCU chay S1..S4, giu S3 o tam. Tat hotfix sau khi thay S5.
 // Chi bat AO fallback khi da noi lai AO va hieu chuan rieng cho S5.
-constexpr bool SENSOR5_DISABLED_4EYE_HOTFIX = true;
+constexpr bool SENSOR5_DISABLED_4EYE_HOTFIX = false;
 constexpr unsigned LIVE_SENSOR_COUNT = SENSOR_COUNT - (SENSOR5_DISABLED_4EYE_HOTFIX ? 1 : 0);
 constexpr const char* FIRMWARE_ID = SENSOR5_DISABLED_4EYE_HOTFIX
     ? "line-follow-v5-hrc2026-c21-4eye" : "line-follow-v5-hrc2026-c21";
