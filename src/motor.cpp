@@ -75,7 +75,11 @@ int clampSpeed(int speed) {
 bool writeChannel(int pwm, int in1, int in2, int speed) {
     digitalWrite(in1, speed > 0 ? HIGH : LOW);
     digitalWrite(in2, speed < 0 ? HIGH : LOW);
-    const int duty = speed == 0 ? MOTOR_PWM_MAX : (speed < 0 ? -speed : speed);
+    // Round once at the driver boundary. Full-scale PWM with both IN pins
+    // low is intentional for a coasting wheel, not a forward command.
+    const int magnitude = speed < 0 ? -speed : speed;
+    const int duty = speed == 0 ? MOTOR_PWM_MAX :
+        (magnitude * MOTOR_PWM_MAX + MAX_SPEED / 2) / MAX_SPEED;
     return ledcWrite(pwm, duty);
 }
 

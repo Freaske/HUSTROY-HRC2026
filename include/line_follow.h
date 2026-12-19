@@ -6,10 +6,10 @@
 
 // M2 competition line-following constants (defined here rather than config.h).
 constexpr unsigned LINE_BRANCH_FILTER_US = 45000;
-constexpr unsigned LINE_BRANCH_PROBE_MAX_US = 180000;
+constexpr unsigned LINE_BRANCH_PROBE_MAX_US = 60000;
 constexpr unsigned LINE_BRANCH_IGNORE_US = 160000;
 constexpr unsigned LINE_BRANCH_CORNER_WINDOW_US = 260000;
-constexpr bool LINE_HEX_PREFER_RIGHT = true;
+constexpr bool LINE_HEX_PREFER_RIGHT = false; // Take the left branch at the hexagon splits.
 constexpr unsigned LINE_HEX_COMMIT_MAX_US = 250000;
 constexpr unsigned LINE_INVERTED_BLANK_EXIT_US = 30000;
 constexpr unsigned LINE_CURVE_GAP_ARM_US = 80000;
@@ -83,6 +83,9 @@ struct FollowOutput {
 
 class LineFollower {
 public:
+    bool onInvertedStrip() const { return invertedZoneActive_; }
+    // BOOT on a visible stripe starts the same course without a blind launch.
+    void enableCourseOnLine() { launchedFromBox_ = true; }
     void enableStartLaunch() { startLaunching_ = true; launchedFromBox_ = true; startLaunchUs_ = 0; }
     FollowOutput update(const LineObservation& line, const TuningParameters& settings,
                         unsigned nowUs, unsigned dtUs);
@@ -121,6 +124,7 @@ private:
     unsigned ambiguityAt_ = 0;
     unsigned settledAt_ = 0;
     unsigned gapStartedAt_ = 0;
+    unsigned continuousBlankUs_ = 0;
     unsigned reacquireSamples_ = 0;
     bool reacquireSkippedBlank_ = false;
     float reacquirePosition_ = 0;
@@ -134,7 +138,6 @@ private:
     unsigned pendingBranchAt_ = 0;
     unsigned pendingCenterClearUs_ = 0;
     bool pendingBranchContiguous_ = false;
-    bool brakeOnProbe_ = false;
     int ignoredBranchDir_ = 0;
     unsigned ignoredBranchAt_ = 0;
     bool forkApproach_ = false;

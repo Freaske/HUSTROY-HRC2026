@@ -1,7 +1,7 @@
 // =============================================================================
 // config.h — TẤT CẢ thông số chỉnh tay của robot, sửa ở đây rồi nạp lại code:
 // - Chân GPIO: LED, motor TB6612 (PWMA/AIN1/AIN2/PWMB/BIN1/BIN2/STBY), 5 cảm biến.
-// - Tốc độ: MAX_SPEED, BASE_SPEED (duty 0..255), cờ đảo chiều motor.
+// - Tốc độ: MAX_SPEED, BASE_SPEED (lệnh 0..255), cờ đảo chiều motor.
 // - Cảm biến: kiểu đọc AO/DO, ngưỡng nhị phân chẩn đoán, đảo cực.
 // - PD bám line V5: KP/KD, trim, chu kỳ, giới hạn thời gian mỗi lượt.
 // - Nút BOOT (GPIO0) bắt đầu đếm ngược rồi chạy LINE_FOLLOW.
@@ -22,7 +22,7 @@ static_assert(STATUS_LED_PULSE_MS > 0 &&
               "LED cycle must contain two pulses followed by a pause");
 
 // PWM 8 bit: 0..255. These team starting values are NOT calibrated RPM.
-constexpr int MAX_SPEED = 250;
+constexpr int MAX_SPEED = 255; // Logical commands, scaled to 8 bits at the driver.
 constexpr int BASE_SPEED = 185; // Tốc độ nền khi bám line (SPD).
 
 // Power-on launch is enabled below. Use the pin definitions here for wiring.
@@ -41,10 +41,10 @@ constexpr int MOTOR_BIN1_PIN = BOARD_S3 ? 12 : 21;
 constexpr int MOTOR_BIN2_PIN = BOARD_S3 ? 13 : 4;
 constexpr int MOTOR_STBY_PIN = BOARD_S3 ? 18 : 23;
 
-// Left wheel uses TB6612 channel B (PWMB/BIN1/BIN2) with inverted direction.
-// Right wheel uses channel A (PWMA/AIN1/AIN2).
+// Left wheel uses TB6612 channel B (PWMB/BIN1/BIN2).
+// Both channels use normal polarity. Positive B replaces negative B on c21 MOTOR=0,1,0.
 constexpr bool LEFT_MOTOR_IS_CHANNEL_A = false;
-constexpr bool INVERT_LEFT_MOTOR = true;
+constexpr bool INVERT_LEFT_MOTOR = false;
 constexpr bool INVERT_RIGHT_MOTOR = false;
 
 constexpr uint8_t MOTOR_PWM_BITS = 8;
@@ -56,15 +56,15 @@ constexpr int RIGHT_LINE_TEST_PWM = 170;
 constexpr unsigned long RIGHT_LINE_TEST_MAX_RUN_MS = 10000;
 constexpr uint32_t SERIAL_BAUD = 115200;
 
-static_assert(MOTOR_PWM_BITS == 8, "Motor interface requires 8-bit PWM");
-static_assert(MAX_SPEED > 0 && MAX_SPEED <= MOTOR_PWM_MAX, "MAX_SPEED must be 1..255");
+static_assert((1UL << MOTOR_PWM_BITS) * MOTOR_PWM_FREQUENCY_HZ <= 40000000UL, "PWM exceeds 40 MHz clock budget");
+static_assert(MAX_SPEED > 0 && MAX_SPEED <= 255, "MAX_SPEED must be 1..255");
 static_assert(BASE_SPEED >= 0 && BASE_SPEED <= MAX_SPEED, "BASE_SPEED exceeds limit");
 static_assert(MOTOR_TEST_TIMEOUT_MS > 0 && MOTOR_TEST_TIMEOUT_MS <= 10000,
               "Bench test timeout must be 1..10000 ms");
 static_assert(MOTOR_SHORT_BRAKE_MS >= 50 && MOTOR_SHORT_BRAKE_MS <= 1000,
               "Short brake duration must be 50..1000 ms");
-static_assert(RIGHT_LINE_TEST_PWM > 0 && RIGHT_LINE_TEST_PWM <= MOTOR_PWM_MAX,
-              "Right line test duty must be 1..255");
+static_assert(RIGHT_LINE_TEST_PWM > 0 && RIGHT_LINE_TEST_PWM <= MAX_SPEED,
+              "Right line test exceeds command range");
 static_assert(RIGHT_LINE_TEST_MAX_RUN_MS > 0 && RIGHT_LINE_TEST_MAX_RUN_MS <= 10000,
               "Right line test timeout must be 1..10000 ms");
 static_assert(MOTOR_PWM_FREQUENCY_HZ > 0 && MOTOR_PWM_FREQUENCY_HZ <= 100000,
@@ -81,10 +81,10 @@ constexpr std::array<int, SENSOR_COUNT> SENSOR_PINS = BOARD_S3
 constexpr std::array<int, SENSOR_COUNT> SENSOR_ANALOG_THRESHOLDS = {{2326, 2322, 572, 2031, 2343}};
 // NodeMCU chay S1..S4, giu S3 o tam. Tat hotfix sau khi thay S5.
 // Chi bat AO fallback khi da noi lai AO va hieu chuan rieng cho S5.
-constexpr bool SENSOR5_DISABLED_4EYE_HOTFIX = true;
+constexpr bool SENSOR5_DISABLED_4EYE_HOTFIX = false;
 constexpr unsigned LIVE_SENSOR_COUNT = SENSOR_COUNT - (SENSOR5_DISABLED_4EYE_HOTFIX ? 1 : 0);
 constexpr const char* FIRMWARE_ID = SENSOR5_DISABLED_4EYE_HOTFIX
-    ? "line-follow-v5-hrc2026-c21-4eye" : "line-follow-v5-hrc2026-c21";
+    ? "line-follow-v5-hrc2026-c21-4eye" : "line-follow-v5-hrc2026-c21-5eye-8bit-CURVE-POS250-R40";
 constexpr bool SENSOR5_USE_AO_FALLBACK = false;
 constexpr int SENSOR5_AO_THRESHOLD = SENSOR_ANALOG_THRESHOLDS[SENSOR_COUNT - 1]; // 2343 (chỉnh nếu cần)
 static_assert(!(SENSOR5_DISABLED_4EYE_HOTFIX && SENSOR5_USE_AO_FALLBACK),
@@ -113,10 +113,16 @@ constexpr float PID_INTEGRAL_LIMIT = 2.0f; // Error * seconds, up to 6 PWM at th
 // values (lowest BOTH n that moves the robot on the floor). Reverse values <= LINE_REVERSE_PWM_LIMIT.
 constexpr std::array<int, 4> LINE_FF_START = {{85, 75, 85, 75}};
 constexpr std::array<int, 4> LINE_FF_SUSTAIN = {{65, 60, 65, 60}};
-constexpr int LINE_FOLLOW_STEER_TRIM = -5; // - boosts right / reduces left to counter rightward drift
+constexpr int LINE_FOLLOW_STEER_TRIM = 0;
+// Forward command pair for this wiring: SET 250 40.
+// The left polarity is now corrected at the driver. Keep manual SET in raw PWM.
+constexpr int STRAIGHT_LEFT_PWM = 250;
+constexpr int STRAIGHT_RIGHT_PWM = 40;
+static_assert(STRAIGHT_RIGHT_PWM > 0 && STRAIGHT_RIGHT_PWM <= STRAIGHT_LEFT_PWM &&
+              STRAIGHT_LEFT_PWM <= MAX_SPEED);
 constexpr unsigned LINE_PERIOD_US = 5000;
 constexpr unsigned LINE_STALE_US = 50000;
-constexpr unsigned LINE_LOSS_LIMIT_US = 1500000;
+constexpr unsigned LINE_LOSS_LIMIT_US = 3000000;
 constexpr unsigned LINE_AMBIGUITY_LIMIT_US = 80000;
 constexpr unsigned LINE_SETTLE_US = 80000;
 constexpr unsigned LINE_PRIMARY_SEARCH_US = 380000;
@@ -125,7 +131,7 @@ constexpr unsigned LINE_DO_GAP_BRIDGE_US = 75000;
 constexpr unsigned LINE_DO_CENTER_GAP_BRIDGE_US = 45000;
 // Only bridge after sustained narrow-line tracking. Distance is estimated from PWM.
 constexpr unsigned LINE_STABLE_APPROACH_US = 200000;
-constexpr unsigned LINE_STRAIGHT_BRIDGE_MAX_US = 220000;
+constexpr unsigned LINE_STRAIGHT_BRIDGE_MAX_US = 3000000;
 constexpr float LINE_STRAIGHT_BRIDGE_MM = 115.0f;
 constexpr float LINE_DARK_FINISH_MM = 125.0f;
 constexpr unsigned LINE_MAP_BRIDGE_US = 75000; // Maximum continuous map guidance after leaving START.
@@ -144,7 +150,6 @@ constexpr int LINE_PIVOT_PWM = 130;             // Tốc độ cua 90° / bánh 
 constexpr int LINE_BUMP_PWM = 105;              // Tốc độ giảm khi leo 3 gờ giảm tốc (BUMP=).
 constexpr unsigned LINE_BUMP_HOLD_US = 1200000; // Giữ tốc độ leo gờ 1.2 s (qua cả 3 gờ cách 100 mm).
 constexpr unsigned LINE_BUMP_CROSS_US = 50000;  // Vượt xung 11111 ngắn <= 50 ms khi qua gờ 18 mm.
-constexpr unsigned LINE_CORNER_BRAKE_US = 15000; // Xung hãm sau đoạn tăng tốc.
 constexpr int LINE_CORNER_PROBE_PWM = 90; // Hãm ngay khi thấy nhánh hoặc góc vuông.
 constexpr unsigned LINE_GEAR_FLIP_WINDOW_US = 700000; // Cửa sổ 0.7 s nhận biết đảo chiều cua liên tiếp.
 constexpr unsigned LINE_GEAR_HOLD_US = 1200000;       // Giữ chế độ bánh răng 1.2 s sau mỗi nhịp đảo cua.
@@ -152,7 +157,7 @@ constexpr unsigned LINE_GEAR_EXIT_STRAIGHT_US = 300000; // Ra đoạn thẳng ê
 constexpr unsigned LINE_FINISH_BOX_MIN_RUN_US = 6000000;
 constexpr float LINE_FINISH_BOX_MIN_TRAVEL = 340.0f;
 constexpr unsigned LINE_FINISH_BOX_APPROACH_US = 220000;
-constexpr unsigned LINE_FINISH_BOX_BLANK_US = 950000;
+constexpr unsigned LINE_FINISH_BOX_BLANK_US = 3000000;
 constexpr unsigned LINE_FINISH_BOX_DECEL_US = 100000;
 constexpr int LINE_FINISH_BOX_PARK_PWM = 115;
 constexpr unsigned LINE_START_LAUNCH_LIMIT_US = 1000000;
@@ -182,8 +187,8 @@ constexpr unsigned long LINE_FOLLOW_MAX_RUN_MS = 120000; // 120 s lap budget per
 constexpr bool AUTO_LINE_MODE = false;
 constexpr unsigned long AUTO_LINE_START_DELAY_MS = 3000;
 constexpr unsigned int AUTO_LINE_DETECT_SAMPLES = 20;
-// Bật nguồn: đếm ngược 1.5s rồi tự tiến thẳng tối đa 1s trong ô START trắng; thấy line là bám chạy luôn.
-constexpr bool POWER_ON_LAUNCH_ENABLED = true;
+// Chờ nhấn BOOT để kiểm tra chiều bánh trước khi chạy.
+constexpr bool POWER_ON_LAUNCH_ENABLED = false;
 constexpr unsigned long POWER_ON_LAUNCH_DELAY_MS = 1500;
 // true: dùng profile CAL đo trên xe ngày 26/11 (LINE_BENCH_CALIBRATION) ngay khi khởi động,
 // để GO không cần lệnh CAL=. Profile đã SAVE trong NVS vẫn được ưu tiên.
@@ -231,7 +236,7 @@ static_assert(LINE_STRAIGHT_BOOST_DELAY_US >= 100000 && LINE_STRAIGHT_BOOST_PWM 
 static_assert(LINE_FINISH_MARKER_US > 0 && LINE_FINISH_MARKER_US <= LINE_AMBIGUITY_LIMIT_US &&
               LINE_FINISH_BOX_BLANK_US > LINE_DO_CENTER_GAP_BRIDGE_US &&
               LINE_FINISH_BOX_DECEL_US < LINE_FINISH_BOX_BLANK_US &&
-              LINE_FINISH_BOX_BLANK_US < LINE_LOSS_LIMIT_US,
+              LINE_FINISH_BOX_BLANK_US <= LINE_LOSS_LIMIT_US,
               "Invalid finish zone timing settings");
 static_assert(LINE_PIVOT_PWM > 0 && LINE_PIVOT_PWM <= LINE_SEARCH_PWM_LIMIT && LINE_PIVOT_PWM <= MAX_SPEED,
               "Invalid LINE_PIVOT_PWM");
@@ -240,8 +245,7 @@ static_assert(LINE_BUMP_HOLD_US >= 300000 && LINE_BUMP_CROSS_US > 0 &&
               LINE_BUMP_CROSS_US < LINE_FINISH_MARKER_US &&
               LINE_BUMP_CROSS_US < LINE_AMBIGUITY_LIMIT_US,
               "Invalid speed bump timing settings");
-static_assert(LINE_CORNER_PROBE_PWM > 0 && LINE_CORNER_PROBE_PWM <= MAX_SPEED &&
-              LINE_CORNER_BRAKE_US <= 30000,
+static_assert(LINE_CORNER_PROBE_PWM > 0 && LINE_CORNER_PROBE_PWM <= MAX_SPEED,
               "Invalid corner probe duty");
 static_assert(LINE_GEAR_FLIP_WINDOW_US >= 200000 && LINE_GEAR_HOLD_US >= 400000 &&
               LINE_GEAR_EXIT_STRAIGHT_US >= 100000,

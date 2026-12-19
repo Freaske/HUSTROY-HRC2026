@@ -1,7 +1,7 @@
 "use strict";
 
 const $ = (selector) => document.querySelector(selector);
-const MAX_DUTY = 250;          // MAX_SPEED in include/config.h
+const MAX_DUTY = 255;          // MAX_SPEED in include/config.h
 const REVERSE_LIMIT = 150;     // LINE_REVERSE_PWM_LIMIT in include/config.h
 const FOLLOW_STATES = { TRACKING: "đang bám vạch", SEARCH: "đang xoay tìm vạch", RECOVER: "vừa bắt lại vạch", AMBIGUOUS: "vạch mơ hồ" };
 const MODE_NAMES = { MOTOR_TEST: "thử motor", SENSOR_TEST: "đọc cảm biến", LINE_FOLLOW: "bám line", RIGHT_LINE: "thử bánh phải" };
@@ -224,9 +224,17 @@ function listen() {
 
 // ---- motor: hold to drive ---------------------------------------------------------------
 const speed = () => +$("#speed").value;
-const clampDuty = (value) => Math.max(-MAX_DUTY, Math.min(MAX_DUTY, Math.round(value)));
+const clampDuty = (value) => {
+  const limit = Math.min(MAX_DUTY, Number(S.state.params?.MAX) || 250);
+  return Math.max(-limit, Math.min(limit, Math.round(value)));
+};
 const DRIVES = {
-  forward: () => [speed(), speed()], back: () => [-speed(), -speed()],
+  forward: () => S.state.fw?.endsWith("-POS255-R50")
+    ? [speed(), Math.round(speed() * 50 / 255)]
+    : S.state.fw?.endsWith("-POS250-R40")
+    ? [speed(), Math.round(speed() * 40 / 250)]
+    : [speed(), speed()],
+  back: () => [-speed(), -speed()],
   left: () => [5, speed()], right: () => [speed(), -speed()],
   sliders: () => [+$("#left").value, +$("#right").value],
 };
@@ -293,7 +301,7 @@ async function startWizard(kind) {
   wizard.timer = setInterval(command, 300);
   wizard.step = setInterval(() => {
     if (!wizard) return;
-    if (wizard.duty + 5 > MAX_DUTY) {
+    if (wizard.duty + 5 > clampDuty(MAX_DUTY)) {
       finishWizard(null);
       toast(`Đến ${MAX_DUTY} mà xe vẫn chưa nhích: kiểm tra công tắc pin, dây VM và bánh có bị kẹt không.`);
       return;
@@ -480,6 +488,17 @@ $("#raw-form").addEventListener("submit", (event) => {
   const value = $("#raw").value.trim().toUpperCase();
   if (value) { send(value); $("#raw").value = ""; }
 });
+
+// Preset the sliders only. Movement still requires holding the drive button.
+if (["#test-250-40", "#test-255-50"].includes(location.hash)) {
+  const [, left, right] = location.hash.split("-");
+  for (const [id, value] of [["left", left], ["right", right]]) {
+    const input = document.getElementById(id);
+    input.value = value;
+    input.dispatchEvent(new Event("input"));
+  }
+  document.querySelector('[data-drive="sliders"]').scrollIntoView({block: "center"});
+}
 
 buildTrack();
 buildSteps();

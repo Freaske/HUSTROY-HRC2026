@@ -22,6 +22,7 @@
 #include <esp_system.h>
 #endif
 #include "hardware_config.h"
+#include "wheel_balance.h"
 #include "modes.h"
 #include "motor.h"
 #include "line_follow.h"
@@ -33,6 +34,7 @@ constexpr int RIGHT_LINE_CENTER_CONTRAST = 12; // Minimum AO contrast against ea
 constexpr unsigned long SENSOR_TEST_LOG_INTERVAL_MS = 180;
 RobotStatus status;
 LineFollower follower;
+CourseWheels courseWheels;
 unsigned long motionStartedAt = 0;
 // Keep raw telemetry intact. A white-box run starts with a white history,
 // votes over seven ticks during launch, then five for lower steering latency.
@@ -350,7 +352,7 @@ void printHelp() {
             "BOOT button while stopped: press+release = LINE_FOLLOW, ARM, countdown, GO. Press again = stop.");
     logLine("TUNING while stopped: KP= | KD= | SPD= | TRIM= | LIMIT= | PULSE= | FF= | X= | CAL? | GET | SAVE");
     logLine("TRACE=1/0 enables/disables 50 Hz samples. LAST shows latest run.");
-    logf("Duty range -%d..%d/255, manual timeout=%lu ms, RUN limit=%lu ms.\n",
+    logf("Command range -%d..%d, manual timeout=%lu ms, RUN limit=%lu ms.\n",
                   MAX_SPEED, MAX_SPEED, MOTOR_TEST_TIMEOUT_MS, LINE_FOLLOW_MAX_RUN_MS);
 }
 
@@ -370,6 +372,9 @@ void printStatus() {
                   MOTOR_PWMA_PIN, MOTOR_AIN1_PIN, MOTOR_AIN2_PIN,
                   MOTOR_PWMB_PIN, MOTOR_BIN1_PIN, MOTOR_BIN2_PIN, MOTOR_STBY_PIN,
                   status.leftCommand, status.rightCommand, tuningParameters().trim);
+    logf("MOTOR_MAP LEFT=%s INVERT_L=%d INVERT_R=%d STRAIGHT=%d,%d\n",
+         LEFT_MOTOR_IS_CHANNEL_A ? "A" : "B", INVERT_LEFT_MOTOR, INVERT_RIGHT_MOTOR,
+         STRAIGHT_LEFT_PWM, STRAIGHT_RIGHT_PWM);
     logf("POWER BOOTS=%s (newest first; BROWNOUT = ESP32 supply sagged) LAST_AUTO_OFF=%s\n",
          bootHistory, lastAutoOff);
     if (status.mode == RobotMode::RIGHT_LINE) {
@@ -434,12 +439,12 @@ void printTrace() {
     const auto& n = observation.strength;
     const bool following = status.running && status.mode == RobotMode::LINE_FOLLOW;
     logf("LINE T_US=%u RAW=%d,%d,%d,%d,%d NORM=%.3f,%.3f,%.3f,%.3f,%.3f BIN=%s "
-         "POS=%s%.3f CONF=%.3f SIGNAL=%d EDGE=%d P=%.2f I=%.2f D=%.2f BASE=%.2f L=%d R=%d STATE=%s ADC_US=%u\n",
+         "POS=%s%.3f CONF=%.3f SIGNAL=%d EDGE=%d P=%.2f I=%.2f D=%.2f BASE=%.2f L=%d R=%d STATE=%s ADC_US=%u DAO=%d ERR=%.2f\n",
          lastSampleUs, r[0], r[1], r[2], r[3], r[4], n[0], n[1], n[2], n[3], n[4],
          observation.reading == LineReading::Invalid ? "NA" : bits, observation.reading == LineReading::Position ? "" : "NA:",
          observation.position, observation.confidence, observation.signal, observation.outer,
          followOutput.p, followOutput.i, followOutput.d, followOutput.base, status.leftCommand, status.rightCommand,
-         following ? followStateName(followOutput.state) : modeName(status.mode), adcUs);
+         following ? followStateName(followOutput.state) : modeName(status.mode), adcUs, follower.onInvertedStrip(), followOutput.error);
 }
 
 void printProfile() {
@@ -705,7 +710,7 @@ void pollBootButton(unsigned long now) {
     }
     if (bootCountdownActive && now - bootCountdownStartedAt >= BOOT_START_COUNTDOWN_MS) {
         bootCountdownActive = false;
-        modesRun(now);
+        modesRun(now, true);
     }
 }
 bool isImmediateStandbyReason(const char* reason) {
@@ -840,7 +845,7 @@ void modesSelect(RobotMode mode, unsigned long now) {
 // Bắt đầu dò line (lệnh RUN/GO). Cần: LINE_FOLLOW + ARM, motor/cảm biến sẵn
 // sàng, cờ xác nhận hiệu chuẩn/bias, profile CAL đã áp dụng (analog) và
 // LINE_START_VALID_SAMPLES mẫu line gần giữa liên tiếp.
-bool modesRun(unsigned long now) {
+bool modesRun(unsigned long now, bool courseStart) {
     if (status.running) {
         // Repeated RUN cannot keep extending a finite trial.
         logLine("BLOCKED: already running; STOP before a new RUN.");
@@ -884,10 +889,17 @@ bool modesRun(unsigned long now) {
         printProfile(); // Print run metadata while wheel outputs are still disabled.
         stats = RunStats{};
         follower = LineFollower{};
+        courseWheels = CourseWheels{};
         preflightSamples = 0;
-        boxRun = allowWhiteStart;
+        boxRun = allowWhiteStart || (courseStart && SENSOR_INPUT_MODE == SensorInputMode::DIGITAL_DO);
         eyeHistory = {};
         if (allowWhiteStart) follower.enableStartLaunch();
+        else if (boxRun) {
+            follower.enableCourseOnLine();
+            // Seed the majority filter from the stable line used to arm.
+            for (std::size_t i = 0; i < SENSOR_COUNT; ++i)
+                eyeHistory[i] = status.sensors.active[i] ? 127u : 0u;
+        }
         followOutput = FollowOutput{};
         lastLineTick = stats.start = micros();
         nextLineTick = lastLineTick + LINE_PERIOD_US;
@@ -997,6 +1009,10 @@ void modesUpdate(unsigned long now) {
             stats.maxPeriod = std::max(stats.maxPeriod, period);
             stats.maxAdc = std::max(stats.maxAdc, adcUs);
             followOutput = follower.update(observation, tuningParameters(), sampled, period);
+            if (!followOutput.fault) {
+                courseWheels.apply(followOutput.left, followOutput.right, followOutput.error,
+                                   follower.onInvertedStrip(), period, status.leftCommand, status.rightCommand);
+            }
             status.error = followOutput.error;
             status.correction = followOutput.correction;
             status.leftCommand = followOutput.left;

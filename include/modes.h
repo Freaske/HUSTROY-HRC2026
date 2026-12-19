@@ -29,7 +29,7 @@ void modesUpdate(unsigned long now);
 // Chuyển chế độ. Always stops; never arms.
 void modesSelect(RobotMode mode, unsigned long now);
 // Bắt đầu dò line. LINE_FOLLOW start request; requires prior ARM.
-bool modesRun(unsigned long now);
+bool modesRun(unsigned long now, bool courseStart = false);
 // Cho phép motor chạy. Stops first; no motion. Only MOTOR_TEST / LINE_FOLLOW.
 bool modesArm();
 // Dừng motor và thu hồi quyền chạy (phải ARM lại).
