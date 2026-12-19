@@ -12,7 +12,7 @@
 #include "sensors.h"
 
 
-constexpr char FIRMWARE_ID[] = "line-follow-v5-hrc2026-c19";
+constexpr char FIRMWARE_ID[] = "line-follow-v5-hrc2026-c20";
 constexpr uint8_t STATUS_LED_PIN = 2;
 // GPIO2: ON 100ms, OFF 100ms, ON 100ms, OFF 700ms. No delay().
 constexpr unsigned long STATUS_LED_PULSE_MS = 100;
@@ -87,9 +87,9 @@ constexpr bool INVERT_PID_ERROR = false;
 // Gains in duty per sensor pitch and duty per sensor pitch/s.
 // 27/11 floor runs at SPD 90: KP=34/KD=0.45 oscillated (line at an outer eye 60% of the time,
 // 123 line losses); KP=20/KD=1.2 stalled with the line at S5 (outer wheel ~74, inner ~0).
-constexpr float PID_KP = 28.0f;
+constexpr float PID_KP = 26.0f;
 constexpr float PID_KI = 1.5f;
-constexpr float PID_KD = 2.6f;
+constexpr float PID_KD = 3.0f;
 constexpr float PID_INTEGRAL_LIMIT = 2.0f; // Error * seconds, up to 6 PWM at the default Ki.
 // Motor dead band (FF=), order L+, L-, R+, R-: minimum duty while a wheel starts (first 60 ms)
 // and while it keeps turning. ASSUMED for N20 on 4xAA, not measured: replace with MOTOR_TEST

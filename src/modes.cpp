@@ -33,11 +33,29 @@ constexpr int RIGHT_LINE_CENTER_CONTRAST = 12; // Minimum AO contrast against ea
 constexpr unsigned long SENSOR_TEST_LOG_INTERVAL_MS = 180;
 RobotStatus status;
 LineFollower follower;
+unsigned long motionStartedAt = 0;
+// Keep raw telemetry intact. A white-box run starts with a white history,
+// votes over seven ticks during launch, then five for lower steering latency.
+bool boxRun = false;
+unsigned preflightSamples = 0;
+std::array<unsigned, SENSOR_COUNT> preflight{};
+std::array<unsigned, SENSOR_COUNT> eyeHistory{};
+
+SensorFrame filteredFrame(const SensorFrame& raw) {
+    auto frame = raw;
+    const bool launching = raw.sampledAt - motionStartedAt < 300;
+    const unsigned mask = launching ? 127u : 31u;
+    for (std::size_t i = 0; i < SENSOR_COUNT; ++i) {
+        eyeHistory[i] = ((eyeHistory[i] << 1) | raw.active[i]) & 127u;
+        frame.active[i] = __builtin_popcount(eyeHistory[i] & mask) >= (launching ? 4 : 3);
+    }
+    return frame;
+}
 LineObservation observation;
 FollowOutput followOutput;
 unsigned long lastControlAt = 0;
 unsigned long lastLogAt = 0;
-unsigned long motionStartedAt = 0;
+
 unsigned validSamples = 0;
 unsigned lastLineTick = 0;
 unsigned nextLineTick = 0;
@@ -810,6 +828,8 @@ void modesSelect(RobotMode mode, unsigned long now) {
     modesDisarmInternal("MODE_CHANGE", false);
     if (mode != RobotMode::MOTOR_TEST && mode != RobotMode::SENSOR_TEST &&
         mode != RobotMode::LINE_FOLLOW && mode != RobotMode::RIGHT_LINE) return;
+    preflightSamples = 0;
+    preflight = {};
     status.mode = mode;
     validSamples = 0;
     lastControlAt = lastLogAt = now;
@@ -827,9 +847,16 @@ bool modesRun(unsigned long now) {
         return false;
     }
     const bool rightLineMode = status.mode == RobotMode::RIGHT_LINE;
+    // Ignore isolated spikes, but never authorize a launch from invalid data
+    // or a current intersection solely on the strength of older samples.
+    const bool votedWhite = preflightSamples >= 3 && status.sensors.activeCount <= 2 &&
+                            observation.reading != LineReading::Invalid &&
+                            std::all_of(preflight.begin(), preflight.end(), [](unsigned v) {
+                                return __builtin_popcount(v) <= 1;
+                            });
     const bool allowWhiteStart = !rightLineMode && status.mode == RobotMode::LINE_FOLLOW &&
                                  SENSOR_INPUT_MODE == SensorInputMode::DIGITAL_DO &&
-                                 observation.reading == LineReading::Missing;
+                                 (observation.reading == LineReading::Missing || votedWhite);
     const bool lineReady = rightLineMode ? rightLineIsCentered(status.sensors) :
         status.mode == RobotMode::LINE_FOLLOW && SENSOR_CALIBRATION_CONFIRMED &&
         SENSOR_DISCONNECT_BIAS_CONFIRMED &&
@@ -852,6 +879,9 @@ bool modesRun(unsigned long now) {
         printProfile(); // Print run metadata while wheel outputs are still disabled.
         stats = RunStats{};
         follower = LineFollower{};
+        preflightSamples = 0;
+        boxRun = allowWhiteStart;
+        eyeHistory = {};
         if (allowWhiteStart) follower.enableStartLaunch();
         followOutput = FollowOutput{};
         lastLineTick = stats.start = micros();
@@ -928,11 +958,18 @@ void modesUpdate(unsigned long now) {
         lastSampleUs = sampled;
         status.sensors = sensorsRead(now);
         adcUs = static_cast<unsigned>(micros()) - sampled;
+        if (following && !status.running) {
+            preflightSamples = status.sensors.rawAvailable ? std::min(preflightSamples + 1, 3u) : 0;
+            for (std::size_t i = 0; i < SENSOR_COUNT; ++i)
+                preflight[i] = ((preflight[i] << 1) | status.sensors.active[i]) & 7u;
+        }
         if (following || sensorTest || traceEnabled) {
             if (sampleRevision != lineCalibrationRevision()) validSamples = 0;
             sampleRevision = lineCalibrationRevision();
+            const bool filter = following && status.running && boxRun;
             observation = SENSOR_INPUT_MODE == SensorInputMode::ANALOG_AO && !lineCalibrationApplied() ?
-                          LineObservation{} : observeLine(status.sensors, SENSOR_INPUT_MODE, lineCalibration());
+                          LineObservation{} : observeLine(filter ? filteredFrame(status.sensors) : status.sensors,
+                                                          SENSOR_INPUT_MODE, lineCalibration());
         }
         const bool ready = rightLine ? rightLineIsCentered(status.sensors) : following && lineStartReady();
         validSamples = ready ? std::min(validSamples + 1, LINE_START_VALID_SAMPLES) : 0;

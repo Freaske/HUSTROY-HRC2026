@@ -1528,6 +1528,16 @@ void runSystemChecks(const std::string& scenario) {
         for (int i = 0; i < 10; ++i) followTick();
         assert(robot.running && robot.leftCommand > 0 && robot.rightCommand > 0);
 
+        // A brief false right edge during a box run must not trigger a turn.
+        setPattern("00001"); followTick(); followTick();
+        assert(robot.running && robot.error == 0);
+        setPattern("00100");
+        for (int i = 0; i < 8; ++i) followTick();
+        assert(robot.running && robot.error == 0);
+        setPattern("00010");
+        for (int i = 0; i < 5; ++i) followTick();
+        assert(robot.running && robot.error > 0);
+
         // Case 3: Pressing BOOT during the 2s power-on countdown cancels it cleanly
         modesInit(nowMs);
         for (unsigned long t = 0; t < 500; t += FOLLOW_MS) followTick();
