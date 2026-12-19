@@ -1,10 +1,14 @@
-# Nạp ESP32 qua USB-C và kiểm tra Serial an toàn
+# Nạp c21 cho NodeMCU ESP-32S qua USB
 
-> Cập nhật: theo yêu cầu thử motor tiếp theo, `include/config.h` hiện đã bật
-> driver với GPIO 18/13/14/19/21/22/23. Xem [bản thử motor hiện tại](manual-motor-bench.vi.md).
-> Những phần dưới nói “bản đang khóa” mô tả bản USB chẩn đoán trước đó;
-> để dùng bản đó, đặt MOTOR_HARDWARE_ENABLED=false rồi build/upload lại.
-> Không dùng kỳ vọng ARM bị BLOCKED cho bản motor đã bật. Sensor vẫn khóa.
+1. Ngắt nguồn VM của TB6612FNG. C21 bật cả motor và cảm biến, tự khởi hành sau 1,5 giây. Kiểm tra [bảng cắm chân](bang-cam-chan.md).
+2. Nối bo bằng cáp USB truyền dữ liệu. Đóng Serial Monitor và dashboard nếu đang giữ cổng.
+3. Chạy `pio run` ở thư mục dự án. Kiểm tra dòng `Processing nodemcu-32s` và kết quả `SUCCESS`.
+4. Chạy `pio run -t upload`. Nếu có nhiều cổng, dùng `pio device list` rồi thêm `--upload-port TEN_CONG` vào lệnh nạp.
+5. Xem log bằng `pio device monitor -b 115200`. Kê bánh trước khi nối lại VM.
+
+## Tài liệu lưu trữ cho bản chẩn đoán cũ
+
+Các mục bên dưới mô tả bản thử `esp32dev` trước c21. Sử dụng hướng dẫn và bảng chân phía trên cho NodeMCU ESP-32S.
 
 ## 1. Bản firmware nào đang chuẩn bị nạp?
 

@@ -50,11 +50,10 @@ def build(folder, *, firmware_motors=False):
     for header in headers.glob("*.h"):
         (folder / header.name).write_bytes(header.read_bytes())
     config = (headers / "config.h").read_text(encoding="utf-8")
-    # c21 uses production S3 pins. Keep the virtual pin map for older checkouts.
-    s3 = "CONFIG_IDF_TARGET_ESP32S3" in config
-    target = "ESP32S3" if s3 else "ESP32"
+    # Use the default NodeMCU-32S pin map. Keep the virtual pin map for older checkouts.
+    production_pins = "BOARD_S3" in config
     for name, value in SIM_CONFIG.items():
-        if s3 and name.endswith(("_PIN", "_PINS")):
+        if production_pins and name.endswith(("_PIN", "_PINS")):
             continue
         if firmware_motors and name in ("LINE_FOLLOW_STEER_TRIM", "LINE_FF_START", "LINE_FF_SUSTAIN"):
             continue
@@ -65,7 +64,7 @@ def build(folder, *, firmware_motors=False):
     executable = folder / "robot"
     sources = ("main", "modes", "motor", "sensors", "pid", "line_follow", "tuning", "test_link")
     subprocess.run([
-        "c++", "-std=c++17", "-O2", "-Wall", "-Wextra", "-Werror", f"-DCONFIG_IDF_TARGET_{target}",
+        "c++", "-std=c++17", "-O2", "-Wall", "-Wextra", "-Werror", "-DCONFIG_IDF_TARGET_ESP32",
         "-I", str(folder), "-I", str(ROOT / "tests/host"), str(DIRECTORY / "robot.cpp"),
         *(str(ROOT / "src" / f"{source}.cpp") for source in sources), "-o", str(executable),
     ], check=True)

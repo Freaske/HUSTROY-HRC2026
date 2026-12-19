@@ -1,6 +1,6 @@
 # HUSTROY-HRC2026
 
-Firmware c21 dùng TB6612FNG và 5 mắt TCRT5000 đọc DO. PlatformIO mặc định build cho **Goouuu ESP32-S3**. Nếu dùng ESP32 thường, chọn `esp32dev` và đấu theo đúng cột trong [bảng cắm chân](docs/bang-cam-chan.md).
+Firmware c21 dùng TB6612FNG và 5 mắt TCRT5000 đọc DO. PlatformIO mặc định build cho **NodeMCU ESP-32S V1.1** (`nodemcu-32s`). Xem [bảng cắm chân theo nhãn trên bo](docs/bang-cam-chan.md). Nếu dùng Goouuu ESP32-S3, chọn riêng `esp32-s3`.
 
 Xe tự khởi hành sau 1,5 giây. Ngắt nguồn motor VM trước khi nạp. Thông số mặc định là SPD 185, KP 26, KI 1,5, KD 3 và PIVOT 130.
 
@@ -45,15 +45,11 @@ Kích thước xe, vị trí mắt dò và hệ số PWM sang tốc độ là gi
 ## Firmware ESP32
 
 ```sh
-pio run -e esp32-s3
-# ESP32 thường
-pio run -e esp32dev
+pio run
 python3 tests/run_host_tests.py
 ```
 
-Lần đầu nạp board thật: đọc [hướng dẫn USB-C, Upload và Serial Monitor](docs/esp32-upload-guide.vi.md).
-Hướng dẫn upload cũng mô tả bản chẩn đoán cũ: muốn trở lại bản đó, đặt
-MOTOR_HARDWARE_ENABLED=false trước khi build/nạp.
+Để nạp NodeMCU ESP-32S, ngắt nguồn motor VM, đóng Serial Monitor rồi chạy `pio run -t upload`. Xem [hướng dẫn nạp qua USB](docs/esp32-upload-guide.vi.md).
 
 Serial 115200 baud, viết HOA và Enter:
 
