@@ -28,12 +28,20 @@ std::map<int, int> rawInputs;
 unsigned long micros() { return nowMs * 1000; }
 unsigned long millis() { return nowMs; }
 int gpio_set_level(int pin, unsigned int value) {
+#if defined(CONFIG_IDF_TARGET_ESP32S3)
+    assert(pin >= 0 && pin <= 48);
+#else
     assert(pin >= 0 && pin <= 33);
+#endif
     levels[pin] = static_cast<int>(value);
     return 0;
 }
 void pinMode(int pin, int mode) {
+#if defined(CONFIG_IDF_TARGET_ESP32S3)
+    assert(pin >= 0 && pin <= 48);
+#else
     assert(pin >= 0 && pin <= 39);
+#endif
     if (mode == OUTPUT && pin != STATUS_LED_PIN) assert(levels.at(pin) == LOW);
     modes[pin] = mode;
 }
@@ -47,7 +55,11 @@ int analogRead(int pin) {
 }
 void analogReadResolution(uint8_t bits) { assert(bits == 12); }
 void analogSetPinAttenuation(int pin, int attenuation) {
+#if defined(CONFIG_IDF_TARGET_ESP32S3)
+    assert(pin == 1 || pin == 2 || (pin >= 4 && pin <= 10));
+#else
     assert(pin == 32 || pin == 33 || pin == 34 || pin == 35 || pin == 36 || pin == 39);
+#endif
     assert(attenuation == ADC_11db);
 }
 void digitalWrite(int pin, int value) {

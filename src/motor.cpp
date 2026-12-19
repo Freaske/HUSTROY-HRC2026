@@ -27,9 +27,17 @@ constexpr int motorPins[] = {MOTOR_PWMA_PIN, MOTOR_AIN1_PIN, MOTOR_AIN2_PIN,
 // input-only/nonexistent pins and the existing status LED. This is a validity
 // check, NOT a proposed wiring map. Re-audit for any different ESP32 board.
 constexpr bool isSafeMotorPin(int pin) {
+#if defined(CONFIG_IDF_TARGET_ESP32S3)
+    // Goouuu-ESP32-S3: loại strapping (0, 3, 45, 46), native USB (19, 20),
+    // Flash/Octal PSRAM (26..37), RGB onboard (38, 48), UART0 (43, 44).
+    return (pin == 1 || pin == 2 || (pin >= 4 && pin <= 18) ||
+            pin == 21 || (pin >= 39 && pin <= 42) || pin == 47) &&
+           pin != STATUS_LED_PIN;
+#else
     return (pin == 4 || pin == 13 || pin == 14 || (pin >= 18 && pin <= 19) ||
             (pin >= 21 && pin <= 23) || (pin >= 25 && pin <= 27) ||
             pin == 32 || pin == 33) && pin != STATUS_LED_PIN;
+#endif
 }
 
 // Kiểm tra cả 7 chân motor: chân nào cũng an toàn và không có chân nào trùng nhau.
@@ -45,7 +53,7 @@ constexpr bool motorPinsValid() {
 
 static_assert(!MOTOR_HARDWARE_ENABLED || motorPinsValid(),
               "Motor GPIOs unassigned, duplicated, reserved or unsafe; ask Toan.");
-#if !defined(CONFIG_IDF_TARGET_ESP32)
+#if !defined(CONFIG_IDF_TARGET_ESP32) && !defined(CONFIG_IDF_TARGET_ESP32S3)
 static_assert(!MOTOR_HARDWARE_ENABLED, "Re-audit GPIO policy for this ESP32 variant.");
 #endif
 

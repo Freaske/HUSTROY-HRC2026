@@ -104,18 +104,23 @@ void appendGearArc(Path& path, Point center, double baseRadius, double toothAmp,
 void addHexagons(std::vector<Path>& paths, Point hexEntry) {
     const double hexY = hexEntry.y;
     const double hexW = hrc::hexagonPitchMm;
-    const double hexHalfH = 60.0;
+    const double hexSide = hexW / std::sqrt(3.0);
+    const double hexHalfWall = hexSide * 0.5;
     for (int h = 0; h < 3; ++h) {
-        const double x0 = hexEntry.x + h * hexW;
-        const double x1 = x0 + 135.0;
-        const double x2 = x0 + hexW - 135.0;
-        const double x3 = x0 + hexW;
-        paths.push_back({{x0, hexY}, {x1, hexY - hexHalfH}, {x2, hexY - hexHalfH}, {x3, hexY}});
-        paths.push_back({{x0, hexY}, {x1, hexY + hexHalfH}, {x2, hexY + hexHalfH}, {x3, hexY}});
+        const double xL = hexEntry.x + h * hexW;
+        const double xM = xL + hexW * 0.5;
+        const double xR = xL + hexW;
+        paths.push_back({{xL, hexY - hexHalfWall}, {xL, hexY + hexHalfWall}});
+        paths.push_back({{xL, hexY - hexHalfWall}, {xM, hexY - hexSide}, {xR, hexY - hexHalfWall}});
+        paths.push_back({{xL, hexY + hexHalfWall}, {xM, hexY + hexSide}, {xR, hexY + hexHalfWall}});
+        if (h == 2) {
+            paths.push_back({{xR, hexY - hexHalfWall}, {xR, hexY + hexHalfWall}});
+        }
     }
 }
 
 Track makeTrack(const std::string& id) {
+    const double apex = (LINE_HEX_PREFER_RIGHT ? 1 : -1) * hrc::hexagonPitchMm / std::sqrt(3.0);
     if (id == "hrc2026") {
         // 4000 x 3000 mm official HRC 2026 competition track matching reference CAD.
         std::vector<Path> paths;
@@ -259,8 +264,10 @@ Track makeTrack(const std::string& id) {
 
         return {hrc::competitionWidthMm, hrc::competitionHeightMm, {startCenter, startAngle},
                 std::move(paths), {}, std::move(boxes),
-                {{daoMid, daoAngle}, {hexEntry, 0}, {{hexEntry.x + hexW, hexY}, 0},
-                 {{hexEntry.x + 2 * hexW, hexY}, 0}, {hexExit, 0},
+                {{daoMid, daoAngle}, {{hexEntry.x - 80, hexY}, 0},
+                 {{hexEntry.x + 0.5 * hexW, hexY + apex}, 0},
+                 {{hexEntry.x + 1.5 * hexW, hexY + apex}, 0},
+                 {{hexEntry.x + 2.5 * hexW, hexY + apex}, 0},
                  {gearTop, 0}, {{gearCenter.x, gearCenter.y + rGearOuter}, pi},
                  {matExit, diagHeading}, {{1780, hustTop}, pi},
                  {{1320, hustMid - 100}, pi / 2}, {{1608, hustMid + 100}, pi / 2},
@@ -271,7 +278,7 @@ Track makeTrack(const std::string& id) {
     if (id == "hexagon") {
         std::vector<Path> paths{{{95, 310}, {500, 310}}, {{1700, 310}, {2150, 310}}};
         addHexagons(paths, {500, 310});
-        return {2200, 620, {{155, 310}}, std::move(paths), {}, {}, {{{2050, 310}, 0}}, {}, {}};
+        return {2200, 620, {{155, 310}}, std::move(paths), {}, {}, {{{700, 310 + apex}, 0}, {{1100, 310 + apex}, 0}, {{1500, 310 + apex}, 0}, {{2050, 310}, 0}}, {}, {}};
     }
     if (id == "right90" || id == "left90") {
         const double side = id == "right90" ? 1 : -1;

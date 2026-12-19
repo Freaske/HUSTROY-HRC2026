@@ -1,5 +1,7 @@
 # HRC 2026 · So sánh c19 và c20 dưới nhiễu
 
+> Báo cáo lịch sử dùng sa bàn tại commit `839a4e1`. Xem [kết quả c21](../c21-sim.vi.md) cho sa bàn ba lục giác đều.
+
 **C20 qua 922/1.000 lượt (92,2%)**, tăng 88,4 điểm phần trăm so với c19 trên cùng 1.000 điều kiện. Kết quả chưa đạt mục tiêu 95%. Trên sa bàn chuẩn, c20 chạy trong 26,480 giây, chậm hơn 2,765 giây so với c19. Xem [60 bài kiểm tra chuẩn](../c20-sim.vi.md).
 
 | Chỉ số | [c19](c19.csv) | [c20](c20.csv) |

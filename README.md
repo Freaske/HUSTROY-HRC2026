@@ -1,9 +1,10 @@
 # HUSTROY-HRC2026
 
-Firmware ESP32 + PlatformIO (`line-follow-v5-hrc2026-c9`) với TB6612FNG, năm mắt TCRT5000 đọc DO và bộ điều khiển LINE_FOLLOW V5 cho sa bàn HUSTROY HRC 2026.
-- Bật nguồn chờ 2 giây rồi tự tiến thẳng tối đa 1 giây để thoát ô `START` trắng qua viền 0,35 cm và bắt vạch đen (`BASE_SPEED = 150`, `MAX_SPEED = 250`, `KP = 48`, `KD = 3.2`; nhấn nút `BOOT` để dừng hoặc chạy lại).
-- Nhận diện và đỗ giữa ô `FINISH` sau 3 chặng (`R500` → thẳng cạnh trên → góc 90° cuối) kèm lọc viền 0,35 cm.
-- Driver dùng GPIO 25/22/27/19/21/4/23; thứ tự ngõ DO trái sang phải là 36/35/34/32/33 (vạch đen HIGH).
+Firmware c21 dùng TB6612FNG và 5 mắt TCRT5000 đọc DO. PlatformIO mặc định build cho **Goouuu ESP32-S3**. Nếu dùng ESP32 thường, chọn `esp32dev` và đấu theo đúng cột trong [bảng cắm chân](docs/bang-cam-chan.md).
+
+Xe tự khởi hành sau 1,5 giây. Ngắt nguồn motor VM trước khi nạp. Thông số mặc định là SPD 185, KP 26, KI 1,5, KD 3 và PIVOT 130.
+
+Xem [kết quả mô phỏng c21](docs/c21-sim.vi.md) với ba lục giác đều nối nhau.
 
 Đọc [profile, bằng chứng và quy trình kiểm thử LINE_FOLLOW V5](docs/line-follow-v5.vi.md).
 
@@ -44,6 +45,8 @@ Kích thước xe, vị trí mắt dò và hệ số PWM sang tốc độ là gi
 ## Firmware ESP32
 
 ```sh
+pio run -e esp32-s3
+# ESP32 thường
 pio run -e esp32dev
 python3 tests/run_host_tests.py
 ```

@@ -7,16 +7,26 @@
 #pragma once
 #include "config.h"
 
-// Chân có thể dùng làm output an toàn trên ESP32 gốc.
-// Conservative classic ESP32 policy; does not claim a board/wiring is confirmed.
+// Chân có thể dùng làm output an toàn theo từng dòng chip ESP32.
 constexpr bool hardwareOutputPinAllowed(int pin) {
+#if defined(CONFIG_IDF_TARGET_ESP32S3)
+    // Goouuu-ESP32-S3: loại strapping (0, 3, 45, 46), native USB (19, 20),
+    // Flash/Octal PSRAM (26..37), RGB onboard (38, 48), UART0 (43, 44).
+    return pin == 1 || pin == 2 || (pin >= 4 && pin <= 18) ||
+           pin == 21 || (pin >= 39 && pin <= 42) || pin == 47;
+#else
     return pin == 4 || pin == 13 || pin == 14 || pin == 18 || pin == 19 ||
            pin == 21 || pin == 22 || pin == 23 || pin == 25 || pin == 26 ||
            pin == 27 || pin == 32 || pin == 33;
+#endif
 }
 // Chân thuộc ADC1 (đọc analog được khi bật Wi-Fi/Bluetooth).
 constexpr bool hardwareAdc1Pin(int pin) {
+#if defined(CONFIG_IDF_TARGET_ESP32S3)
+    return pin == 1 || pin == 2 || (pin >= 4 && pin <= 10);
+#else
     return pin == 32 || pin == 33 || pin == 34 || pin == 35 || pin == 36 || pin == 39;
+#endif
 }
 // Chân này có đang được motor dùng không.
 constexpr bool hardwareMotorUses(int pin) {
@@ -70,7 +80,7 @@ static_assert(!SENSOR_HARDWARE_ENABLED || hardwareSensorsValid(),
               "Sensor mode/pins/thresholds invalid or conflicting");
 static_assert(!MODE_BUTTON_ENABLED || hardwareButtonValid(), "Mode button GPIO invalid/conflicting");
 static_assert(hardwareReservationsValid(), "Future GPIO reservations invalid/conflicting");
-#if !defined(CONFIG_IDF_TARGET_ESP32)
+#if !defined(CONFIG_IDF_TARGET_ESP32) && !defined(CONFIG_IDF_TARGET_ESP32S3)
 static_assert(!SENSOR_HARDWARE_ENABLED && !MODE_BUTTON_ENABLED,
               "Re-audit GPIO/ADC policy for this ESP32 variant");
 #endif

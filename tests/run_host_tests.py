@@ -15,6 +15,11 @@ CONFIG = (ROOT / "include/config.h").read_text(encoding="utf-8")
 FIXTURE = dict(zip(
     ["MOTOR_PWMA_PIN", "MOTOR_AIN1_PIN", "MOTOR_AIN2_PIN", "MOTOR_PWMB_PIN",
      "MOTOR_BIN1_PIN", "MOTOR_BIN2_PIN", "MOTOR_STBY_PIN"],
+    [15, 16, 17, 11, 12, 13, 18],
+))
+CLASSIC_FIXTURE = dict(zip(
+    ["MOTOR_PWMA_PIN", "MOTOR_AIN1_PIN", "MOTOR_AIN2_PIN", "MOTOR_PWMB_PIN",
+     "MOTOR_BIN1_PIN", "MOTOR_BIN2_PIN", "MOTOR_STBY_PIN"],
     [18, 19, 21, 22, 23, 25, 26],
 ))
 # Logic/integration expectations (ramp timing, exact duties) assume SPD 60 and no motor dead band.
@@ -30,7 +35,8 @@ def configure(changes):
 
 
 def build(folder, changes, expect_failure=False,
-          error_text="Motor GPIOs unassigned, duplicated, reserved or unsafe"):
+          error_text="Motor GPIOs unassigned, duplicated, reserved or unsafe",
+          target="CONFIG_IDF_TARGET_ESP32S3"):
     # Mirror headers so quoted sibling config.h includes use this fixture too.
     # Otherwise hardware_config.h would silently read the locked production config.
     for header in (ROOT / "include").glob("*.h"):
@@ -38,7 +44,7 @@ def build(folder, changes, expect_failure=False,
             (folder / header.name).write_bytes(header.read_bytes())
     (folder / "config.h").write_text(configure(changes), encoding="utf-8")
     command = ["c++", "-std=c++17", "-Wall", "-Wextra", "-Werror",
-               "-DCONFIG_IDF_TARGET_ESP32", "-I", str(folder),
+               f"-D{target}", "-I", str(folder),
                "-I", str(ROOT / "tests/host"), "-I", str(ROOT / "include"),
                str(ROOT / "src/motor.cpp"), str(ROOT / "src/main.cpp"),
                str(ROOT / "src/sensors.cpp"), str(ROOT / "src/pid.cpp"), str(ROOT / "src/modes.cpp"),
@@ -81,19 +87,19 @@ def main():
             subprocess.run([str(folder / "test"), "driver"], check=True)
         for name, changes in [
             ("unassigned", {**enabled, "MOTOR_AIN1_PIN": -1}),
-            ("duplicate", {**enabled, "MOTOR_BIN2_PIN": 18}),
-            ("input-only", {**enabled, "MOTOR_BIN2_PIN": 34}),
-            ("flash", {**enabled, "MOTOR_BIN2_PIN": 6}),
-            ("boot-strap", {**enabled, "MOTOR_BIN2_PIN": 12}),
+            ("duplicate", {**enabled, "MOTOR_BIN2_PIN": 15}),
+            ("psram", {**enabled, "MOTOR_BIN2_PIN": 35}),
+            ("usb", {**enabled, "MOTOR_BIN2_PIN": 19}),
+            ("boot-strap", {**enabled, "MOTOR_BIN2_PIN": 45}),
             ("status-led", {**enabled, "MOTOR_BIN2_PIN": 2}),
-            ("uart", {**enabled, "MOTOR_BIN2_PIN": 1}),
+            ("uart", {**enabled, "MOTOR_BIN2_PIN": 43}),
         ]:
             build(folder, changes, expect_failure=True)
             print(f"PASS: compile rejects {name}", flush=True)
 
         sensor_config = {**enabled, "SENSOR_HARDWARE_ENABLED": "true",
                          "SENSOR_INPUT_MODE": "SensorInputMode::ANALOG_AO",
-                         "SENSOR_PINS": "{{32,33,34,35,36}}",
+                         "SENSOR_PINS": "{{4,5,6,7,8}}",
                          # Host fixtures simulate low=1000/high=3000, so pin the
                          # threshold here instead of inheriting measured bench values.
                          "SENSOR_ANALOG_THRESHOLDS": "{{2048,2048,2048,2048,2048}}",
@@ -139,22 +145,29 @@ def main():
                        "SENSOR_ANALOG_THRESHOLDS": "{{0,0,0,0,0}}",
                        "AUTO_LINE_MODE": "false", "POWER_ON_LAUNCH_ENABLED": "true"})
         subprocess.run([str(folder / "test"), "system-power-on-launch"], check=True)
-        build(folder, {**sensor_config, "MODE_BUTTON_ENABLED": "true", "MODE_BUTTON_PIN": 27})
+        build(folder, {**sensor_config, "MODE_BUTTON_ENABLED": "true", "MODE_BUTTON_PIN": 21})
         for scenario in ["system-button", "system-held-button"]:
             subprocess.run([str(folder / "test"), scenario], check=True)
         sensor_error = "Sensor mode/pins/thresholds invalid or conflicting"
         for name, changes, message in [
             ("sensor-mode", {"SENSOR_INPUT_MODE": "SensorInputMode::UNCONFIGURED"}, sensor_error),
-            ("sensor-duplicate", {"SENSOR_PINS": "{{32,32,34,35,36}}"}, sensor_error),
-            ("sensor-non-adc1", {"SENSOR_PINS": "{{13,33,34,35,36}}"}, sensor_error),
+            ("sensor-duplicate", {"SENSOR_PINS": "{{4,4,6,7,8}}"}, sensor_error),
+            ("sensor-non-adc1", {"SENSOR_PINS": "{{11,5,6,7,8}}"}, sensor_error),
             ("sensor-motor-conflict", {"SENSOR_INPUT_MODE": "SensorInputMode::DIGITAL_DO",
-                                       "SENSOR_PINS": "{{18,33,34,35,36}}"}, sensor_error),
+                                       "SENSOR_PINS": "{{15,5,6,7,8}}"}, sensor_error),
             ("sensor-threshold", {"SENSOR_ANALOG_THRESHOLDS": "{{0,2048,2048,2048,2048}}"}, sensor_error),
-            ("button-input-only", {"MODE_BUTTON_ENABLED": "true", "MODE_BUTTON_PIN": 34}, "Mode button GPIO invalid/conflicting"),
-            ("reserved-motor-conflict", {"RESERVED_ULTRASONIC_TRIG_PIN": 18}, "Future GPIO reservations invalid/conflicting"),
+            ("button-psram", {"MODE_BUTTON_ENABLED": "true", "MODE_BUTTON_PIN": 35}, "Mode button GPIO invalid/conflicting"),
+            ("reserved-motor-conflict", {"RESERVED_ULTRASONIC_TRIG_PIN": 15}, "Future GPIO reservations invalid/conflicting"),
         ]:
             build(folder, {**sensor_config, **changes}, expect_failure=True, error_text=message)
             print(f"PASS: compile rejects {name}", flush=True)
+        # Ensure legacy classic ESP32 target policy still builds cleanly.
+        build(folder, {**CLASSIC_FIXTURE, "MOTOR_HARDWARE_ENABLED": "true",
+                       "SENSOR_HARDWARE_ENABLED": "true",
+                       "SENSOR_INPUT_MODE": "SensorInputMode::DIGITAL_DO",
+                       "SENSOR_PINS": "{{32,33,34,35,36}}"},
+              target="CONFIG_IDF_TARGET_ESP32")
+        print("PASS: legacy ESP32 target compile check", flush=True)
     print("All host checks passed. Not an ESP32, Wokwi or physical motor test.")
 
 
