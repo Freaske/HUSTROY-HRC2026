@@ -14,7 +14,7 @@ from urllib.parse import parse_qs, urlsplit
 
 DIRECTORY = Path(__file__).resolve().parent
 ROOT = DIRECTORY.parent
-TRACKS = ("hrc2026", "straight", "curve", "corner", "cross", "gap", "finish")
+TRACKS = ("hrc2026", "straight", "curve", "hexagon", "right90", "left90", "corner", "cross", "gap", "finish")
 SIM_CONFIG = {
     "MOTOR_HARDWARE_ENABLED": "true",
     "MOTOR_PWMA_PIN": "18",
@@ -45,12 +45,14 @@ ASSETS = {
 }
 
 
-def build(folder):
+def build(folder, *, firmware_motors=False):
     headers = ROOT / "include"
     for header in headers.glob("*.h"):
         (folder / header.name).write_bytes(header.read_bytes())
     config = (headers / "config.h").read_text(encoding="utf-8")
     for name, value in SIM_CONFIG.items():
+        if firmware_motors and name in ("LINE_FOLLOW_STEER_TRIM", "LINE_FF_START", "LINE_FF_SUSTAIN"):
+            continue
         config, count = re.subn(rf"(\b{name}\s*=\s*)[^;]+;", rf"\g<1>{value};", config)
         if count != 1:
             raise ValueError(f"Không tìm thấy đúng một khai báo {name} trong config.h")
@@ -175,7 +177,9 @@ def write_log(path, config, summaries):
         "",
         f"- Tham số: `KP={config['kp']}`, `KI={config['ki']}`, `KD={config['kd']}`, `SPD={config['speed']}`, `PIVOT={config['pivot']}`, `BUMP={config['bump']}`",
         "",
-        "| Bài test | Thời gian (s) | Quãng đường (mm) | Kết quả | Max |e| | Mất line (tick) | Pivot (tick) | Gear (tick) | Gờ giảm tốc (tick / PWM) |",
+        f"- Độ trễ động cơ giả định {config.get('lag_ms', 0)} ms. Thời gian bao gồm cả pha hãm sau khi dừng.",
+        "",
+        "| Bài test | Thời gian (s) | Quãng đường (mm) | Kết quả | Sai số cực đại | Mất line (tick) | Pivot (tick) | Gear (tick) | Gờ giảm tốc (tick / PWM) |",
         "|---|---:|---:|---|---:|---:|---:|---:|---|",
     ]
     failures = []
@@ -202,17 +206,22 @@ def main():
     parser.add_argument("--port", type=int, default=8765, help="Cổng localhost (mặc định 8765)")
     parser.add_argument("--demo", action="store_true", help="Chạy các bài mẫu và in kết quả trong terminal")
     parser.add_argument("--log", help="Ghi báo cáo Markdown kết quả và lỗi giả lập khi chạy --demo")
+    parser.add_argument("--motor-lag-ms", type=int, choices=range(1, 101), metavar="1..100",
+                        help="Dùng với --demo để thử độ trễ động cơ và giữ FF, TRIM trong firmware")
     options = parser.parse_args()
+    if options.motor_lag_ms and not options.demo:
+        parser.error("--motor-lag-ms cần --demo")
     try:
         with tempfile.TemporaryDirectory(prefix="hustroy-sim-") as directory:
-            executable = build(Path(directory))
+            executable = build(Path(directory), firmware_motors=bool(options.motor_lag_ms))
             config = json.loads(invoke(executable))
             if options.demo:
+                config["lag_ms"] = options.motor_lag_ms or 0
                 summaries = []
                 for track in TRACKS:
                     run = json.loads(invoke(
                         executable, track, config["kp"], config["ki"], config["kd"],
-                        config["speed"], config["pivot"], config["bump"],
+                        config["speed"], config["pivot"], config["bump"], options.motor_lag_ms or 0,
                     ))
                     summary = summarize_run(track, run)
                     summaries.append(summary)

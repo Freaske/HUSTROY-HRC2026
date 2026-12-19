@@ -780,24 +780,33 @@ void runLineV5LogicChecks() {
 
             for (const int dir : {-1, 1}) {
                 for (const bool toBlank : {true, false}) {
+                    auto cornerCfg = cfg;
+                    cornerCfg.speed = 185;
+                    cornerCfg.pivotSpeed = 110;
                     LineFollower cornerLf;
                     unsigned t = 0;
-                    for (int i = 0; i < 20; ++i) { t += LINE_PERIOD_US; cornerLf.update(centerDigital, cfg, t, LINE_PERIOD_US); }
+                    for (int i = 0; i < 100; ++i) { t += LINE_PERIOD_US; cornerLf.update(centerDigital, cornerCfg, t, LINE_PERIOD_US); }
                     const auto trig = dir < 0 ? digitalSample({1,1,1,0,0}) : digitalSample({0,0,1,1,1});
                     for (int i = 0; i < 4; ++i) {
                         t += LINE_PERIOD_US;
-                        const auto hold = cornerLf.update(trig, cfg, t, LINE_PERIOD_US);
+                        const auto hold = cornerLf.update(trig, cornerCfg, t, LINE_PERIOD_US);
                         assert(hold.state == FollowState::Tracking && hold.left == hold.right);
+                        assert(hold.base <= LINE_CORNER_PROBE_PWM);
+                        if (i == 0) assert(hold.left == LINE_LEFT_INNER_PWM);
                     }
                     const auto lossPat = toBlank ? blank : digitalSample(dir < 0 ? std::array<int, SENSOR_COUNT>{1,0,0,0,0}
                                                                                  : std::array<int, SENSOR_COUNT>{0,0,0,0,1});
                     t += LINE_PERIOD_US;
-                    auto turn = cornerLf.update(lossPat, cfg, t, LINE_PERIOD_US);
+                    auto turn = cornerLf.update(lossPat, cornerCfg, t, LINE_PERIOD_US);
                     if (toBlank && dir * rSign > 0 && turn.left == 0 && turn.right == 0) {
                         t += LINE_PERIOD_US;
-                        turn = cornerLf.update(lossPat, cfg, t, LINE_PERIOD_US);
+                        turn = cornerLf.update(lossPat, cornerCfg, t, LINE_PERIOD_US);
                     }
                     assert(!turn.fault);
+                    if (toBlank) {
+                        assert(std::abs(turn.left) <= cornerCfg.pivotSpeed);
+                        assert(std::abs(turn.right) <= cornerCfg.pivotSpeed);
+                    }
                     if (dir * rSign < 0) assert(turn.left == LINE_LEFT_INNER_PWM && turn.right > turn.left);
                     else assert(turn.left > turn.right && turn.right <= 0);
                 }
@@ -810,6 +819,35 @@ void runLineV5LogicChecks() {
                    hex1.leftClusterPos == -1.0f && hex1.rightClusterPos == 1.0f);
             assert(hex2.reading == LineReading::Ambiguous && hex2.clusterCount == 2 &&
                    hex2.leftClusterPos == -2.0f && hex2.rightClusterPos == 2.0f);
+
+            // Direct RUN outside START: a widening stripe precedes the Y.
+            // The asymmetric 10010 would otherwise trigger a left STOP probe.
+            LineFollower directFork;
+            unsigned directTime = 0;
+            const auto directTick = [&](const LineObservation& obs) {
+                directTime += LINE_PERIOD_US;
+                return directFork.update(obs, cfg, directTime, LINE_PERIOD_US);
+            };
+            for (int i = 0; i < 100; ++i) directTick(centerDigital);
+            assert(directTick(digitalSample({0,1,1,1,0})).base <= LINE_CORNER_PROBE_PWM);
+            for (int i = 0; i < 3; ++i) {
+                const auto wide = directTick(digitalSample({1,1,1,1,1}));
+                assert(!wide.fault && wide.left > 0 && wide.right > 0);
+            }
+            for (const auto& split : {hex1, digitalSample({1,0,0,1,0})}) {
+                const auto out = directTick(split);
+                assert(!out.fault && out.state == FollowState::Tracking);
+                assert(out.error * (LINE_HEX_PREFER_RIGHT ? rSign : -rSign) > 0);
+            }
+
+            // With motor trim the fork can first light four adjacent eyes.
+            for (int i = 0; i < 60; ++i) directTick(centerDigital);
+            directTick(digitalSample({0,1,1,1,0}));
+            directTick(digitalSample({0,1,1,1,1}));
+            for (const auto& split : {digitalSample({0,1,0,1,1}), digitalSample({1,1,0,1,1}), hex2}) {
+                const auto out = directTick(split);
+                assert(!out.fault && out.error * (LINE_HEX_PREFER_RIGHT ? rSign : -rSign) > 0);
+            }
 
             LineFollower hexLf;
             hexLf.enableStartLaunch();

@@ -12,7 +12,7 @@
 #include "sensors.h"
 
 
-constexpr char FIRMWARE_ID[] = "line-follow-v5-hrc2026-c17";
+constexpr char FIRMWARE_ID[] = "line-follow-v5-hrc2026-c18";
 constexpr uint8_t STATUS_LED_PIN = 2;
 // GPIO2: ON 100ms, OFF 100ms, ON 100ms, OFF 700ms. No delay().
 constexpr unsigned long STATUS_LED_PULSE_MS = 100;
@@ -23,12 +23,9 @@ static_assert(STATUS_LED_PULSE_MS > 0 &&
 
 // PWM 8 bit: 0..255. These team starting values are NOT calibrated RPM.
 constexpr int MAX_SPEED = 250;
-constexpr int BASE_SPEED = 170; // Tốc độ nền khi bám line (SPD). KP/KD bên dưới chỉnh ở 60.
+constexpr int BASE_SPEED = 185; // Tốc độ nền khi bám line (SPD).
 
-// Motor profile; startup still STOPPED/DISARMED.
-// Channel A moved from D18/D13/D14 to D25/D26/D27: bench test showed channel A
-// works when driven from D19/D21/D22, but not from D18/D13/D14 (ESP32 pin or
-// jumper fault). Channel A originally moved to D25/D26/D27.
+// Power-on launch is enabled below. Use the pin definitions here for wiring.
 // Disconnect VM during upload; lift wheels before ARM. Set false for USB-only diagnostics.
 constexpr bool MOTOR_HARDWARE_ENABLED = true;
 constexpr int MOTOR_PWMA_PIN = 25;
@@ -115,9 +112,9 @@ constexpr int LINE_SEARCH_PWM_LIMIT = 215;
 constexpr int LINE_REVERSE_PWM_LIMIT = 150;
 constexpr int LINE_LEFT_INNER_PWM = 5; // Forward duty for the inside wheel in tight left turns.
 constexpr int LINE_STEERING_HEADROOM_PWM = 115;
-constexpr unsigned LINE_STRAIGHT_BOOST_DELAY_US = 280000;
-constexpr int LINE_STRAIGHT_BOOST_PWM = 20;
-constexpr float LINE_STRAIGHT_BOOST_RATE = 150.0f;
+constexpr unsigned LINE_STRAIGHT_BOOST_DELAY_US = 200000;
+constexpr int LINE_STRAIGHT_BOOST_PWM = 35;
+constexpr float LINE_STRAIGHT_BOOST_RATE = 200.0f;
 constexpr unsigned LINE_FINISH_MARKER_MIN_RUN_US = 4000000;
 constexpr float LINE_FINISH_MARKER_MIN_TRAVEL = 220.0f;
 constexpr unsigned LINE_FINISH_MARKER_US = 60000;
@@ -125,7 +122,8 @@ constexpr int LINE_PIVOT_PWM = 130;             // Tốc độ cua 90° / bánh 
 constexpr int LINE_BUMP_PWM = 105;              // Tốc độ giảm khi leo 3 gờ giảm tốc (BUMP=).
 constexpr unsigned LINE_BUMP_HOLD_US = 1200000; // Giữ tốc độ leo gờ 1.2 s (qua cả 3 gờ cách 100 mm).
 constexpr unsigned LINE_BUMP_CROSS_US = 50000;  // Vượt xung 11111 ngắn <= 50 ms khi qua gờ 18 mm.
-constexpr unsigned LINE_CORNER_PROBE_US = 55000;// Quá độ ngắn qua mép 18 mm để tách ngã ba T khỏi góc 90°.
+constexpr unsigned LINE_CORNER_BRAKE_US = 15000; // Xung hãm sau đoạn tăng tốc.
+constexpr int LINE_CORNER_PROBE_PWM = 90; // Hãm ngay khi thấy nhánh hoặc góc vuông.
 constexpr unsigned LINE_GEAR_FLIP_WINDOW_US = 700000; // Cửa sổ 0.7 s nhận biết đảo chiều cua liên tiếp.
 constexpr unsigned LINE_GEAR_HOLD_US = 1200000;       // Giữ chế độ bánh răng 1.2 s sau mỗi nhịp đảo cua.
 constexpr unsigned LINE_GEAR_EXIT_STRAIGHT_US = 300000; // Ra đoạn thẳng êm 0.3 s thì thoát chế độ bánh răng.
@@ -220,8 +218,9 @@ static_assert(LINE_BUMP_HOLD_US >= 300000 && LINE_BUMP_CROSS_US > 0 &&
               LINE_BUMP_CROSS_US < LINE_FINISH_MARKER_US &&
               LINE_BUMP_CROSS_US < LINE_AMBIGUITY_LIMIT_US,
               "Invalid speed bump timing settings");
-static_assert(LINE_CORNER_PROBE_US > 0 && LINE_CORNER_PROBE_US <= 150000,
-              "Invalid corner probe timing");
+static_assert(LINE_CORNER_PROBE_PWM > 0 && LINE_CORNER_PROBE_PWM <= MAX_SPEED &&
+              LINE_CORNER_BRAKE_US <= 30000,
+              "Invalid corner probe duty");
 static_assert(LINE_GEAR_FLIP_WINDOW_US >= 200000 && LINE_GEAR_HOLD_US >= 400000 &&
               LINE_GEAR_EXIT_STRAIGHT_US >= 100000,
               "Invalid gear detection timing settings");

@@ -125,8 +125,10 @@ private:
     unsigned pendingBranchAt_ = 0;
     unsigned pendingCenterClearUs_ = 0;
     bool pendingBranchContiguous_ = false;
+    bool brakeOnProbe_ = false;
     int ignoredBranchDir_ = 0;
     unsigned ignoredBranchAt_ = 0;
+    bool forkApproach_ = false;
     bool branchCommitActive_ = false;
     int branchCommitSide_ = 0;
     unsigned branchCommitStartedAt_ = 0;

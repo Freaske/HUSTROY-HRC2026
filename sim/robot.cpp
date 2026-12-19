@@ -2,6 +2,7 @@
 #include <driver/gpio.h>
 #include <algorithm>
 #include <cmath>
+#include <cstdlib>
 #include <iostream>
 #include <sstream>
 #include <string>
@@ -94,6 +95,20 @@ void appendGearArc(Path& path, Point center, double baseRadius, double toothAmp,
     }
 }
 
+void addHexagons(std::vector<Path>& paths, Point hexEntry) {
+    const double hexY = hexEntry.y;
+    const double hexW = hrc::hexagonPitchMm;
+    const double hexHalfH = 60.0;
+    for (int h = 0; h < 3; ++h) {
+        const double x0 = hexEntry.x + h * hexW;
+        const double x1 = x0 + 135.0;
+        const double x2 = x0 + hexW - 135.0;
+        const double x3 = x0 + hexW;
+        paths.push_back({{x0, hexY}, {x1, hexY - hexHalfH}, {x2, hexY - hexHalfH}, {x3, hexY}});
+        paths.push_back({{x0, hexY}, {x1, hexY + hexHalfH}, {x2, hexY + hexHalfH}, {x3, hexY}});
+    }
+}
+
 Track makeTrack(const std::string& id) {
     if (id == "hrc2026") {
         // 4000 x 3000 mm official HRC 2026 competition track matching reference CAD.
@@ -137,16 +152,8 @@ Track makeTrack(const std::string& id) {
         paths.push_back(std::move(lowerLoop));
 
         // 3. 3 Hexagons (400 mm each, x = 920 .. 2120) traversed left-to-right.
+        addHexagons(paths, hexEntry);
         const double hexW = hrc::hexagonPitchMm;
-        const double hexHalfH = 60.0;
-        for (int h = 0; h < 3; ++h) {
-            const double x0 = hexEntry.x + h * hexW;
-            const double x1 = x0 + 135.0;
-            const double x2 = x0 + hexW - 135.0;
-            const double x3 = x0 + hexW;
-            paths.push_back({{x0, hexY}, {x1, hexY - hexHalfH}, {x2, hexY - hexHalfH}, {x3, hexY}});
-            paths.push_back({{x0, hexY}, {x1, hexY + hexHalfH}, {x2, hexY + hexHalfH}, {x3, hexY}});
-        }
         const Point hexExit{hexEntry.x + 3.0 * hexW, hexY};
 
         // 4. Straight through X-crossing -> Gear (12 o'clock -> 6 o'clock) + "Mat line" dashed arc + R231.
@@ -248,6 +255,17 @@ Track makeTrack(const std::string& id) {
                 std::move(paths), {}, std::move(boxes),
                 {{{finishCx, finishBoxTop - 20.0}, pi / 2.0}},
                 std::move(invertedZones), std::move(orderedStops)};
+    }
+    if (id == "hexagon") {
+        std::vector<Path> paths{{{95, 310}, {500, 310}}, {{1700, 310}, {2150, 310}}};
+        addHexagons(paths, {500, 310});
+        return {2200, 620, {{155, 310}}, std::move(paths), {}, {}, {{{2050, 310}, 0}}, {}, {}};
+    }
+    if (id == "right90" || id == "left90") {
+        const double side = id == "right90" ? 1 : -1;
+        const Point vertex{1200, 310};
+        return {1600, 1000, {{155, 310}}, {{{95, 310}, vertex, {1200, 310 + side * 300}}},
+                {}, {}, {{{1200, 310 + side * 240}, side * pi / 2}}, {}, {}};
     }
     if (id == "curve") {
         Path path{{95, 230}, {540, 230}};
@@ -459,7 +477,7 @@ int gpio_set_level(gpio_num_t pin, unsigned int level) {
 }
 
 int main(int argc, char** argv) {
-    if (argc != 1 && argc != 5 && argc != 8) return 2;
+    if (argc != 1 && argc != 5 && argc != 8 && argc != 9) return 2;
     std::cout << std::fixed;
     std::cout.precision(6);
     if (argc == 1) {
@@ -475,7 +493,7 @@ int main(int argc, char** argv) {
     Pose pose = track.start;
     setup();
     sendCommand("MODE LINE_FOLLOW");
-    if (argc == 8) {
+    if (argc >= 8) {
         sendCommand(std::string("KP=") + argv[2]);
         sendCommand(std::string("KI=") + argv[3]);
         sendCommand(std::string("KD=") + argv[4]);
@@ -500,14 +518,17 @@ int main(int argc, char** argv) {
     writeTrack(track);
     double distance = 0;
     bool reached = false;
+    // Optional first-order wheel response for sensitivity tests, not measured RPM.
+    const int lagMs = argc == 9 ? std::atoi(argv[8]) : 0;
+    const double response = lagMs > 0 ? 1.0 - std::exp(-0.001 * LINE_PERIOD_US / lagMs) : 1.0;
     double velLeftMmS = 0.0;
     double velRightMmS = 0.0;
     std::cout << ",\"frames\":[";
     writeFrame(pose, 0, distance);
     while (modesStatus().running) {
         const Point previous = pose.center;
-        velLeftMmS = modesStatus().leftCommand * speedPerPwm;
-        velRightMmS = modesStatus().rightCommand * speedPerPwm;
+        velLeftMmS += response * (modesStatus().leftCommand * speedPerPwm - velLeftMmS);
+        velRightMmS += response * (modesStatus().rightCommand * speedPerPwm - velRightMmS);
         advancePoseWheels(pose, velLeftMmS, velRightMmS);
         const Point movement = pose.center - previous;
         distance += std::hypot(movement.x, movement.y);
